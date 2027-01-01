@@ -67,8 +67,17 @@ class TestMcpServerEndToEnd(unittest.TestCase):
 
             tools = self._rpc_ndjson(proc, {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
             tool_names = {t["name"] for t in tools["result"]["tools"]}
-            self.assertEqual(len(tool_names), 11)
-            self.assertTrue({"memory_search", "memory_save", "memory_merge", "memory_admin"}.issubset(tool_names))
+            self.assertEqual(len(tool_names), 13)
+            self.assertTrue(
+                {
+                    "memory_search",
+                    "memory_save",
+                    "memory_merge",
+                    "memory_admin",
+                    "memory_recent_threads",
+                    "memory_distill",
+                }.issubset(tool_names)
+            )
 
             # Save two memories
             s1 = self._rpc_ndjson(

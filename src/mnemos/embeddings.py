@@ -104,6 +104,7 @@ class EmbeddingClient:
                 return json.loads(raw)
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="ignore")[:300]
+            exc.close()
             raise EmbeddingError(f"HTTP {exc.code} from {self.provider}: {detail}") from exc
         except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
             raise EmbeddingError(f"{self.provider} embedding request failed: {exc}") from exc

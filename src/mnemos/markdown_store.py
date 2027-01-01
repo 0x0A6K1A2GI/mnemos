@@ -24,7 +24,7 @@ except ImportError:  # pragma: no cover - Windows fallback
 
 VALID_TYPES = {"user", "feedback", "project", "reference"}
 VALID_DURABILITIES = {"permanent", "temporary"}
-VALID_SOURCES = {"manual", "dream", "hook", "import"}
+VALID_SOURCES = {"manual", "dream", "hook", "import", "auto_distill"}
 
 INDEX_FILENAME = "MEMORY.md"
 _FM_DELIM = "---"

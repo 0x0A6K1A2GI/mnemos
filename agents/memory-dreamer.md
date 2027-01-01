@@ -28,7 +28,8 @@ Execute the **Four-Phase Dream Cycle** methodically and report a concise audit s
 1. Call `memory_sleep_run` with `dry_run=true` to identify:
    - Layer 1 exact duplicates and expired temporary entries.
    - Layer 2 near-duplicate vector clusters (`cosine >= 0.95`) and semantic merge candidates (`0.75 <= cosine < 0.95`).
-2. If you suspect drifted facts or unresolved user corrections from recent sessions, use `memory_grep_threads` with targeted keywords only — **never** try to read every archived transcript end-to-end.
+2. Call `memory_recent_threads` with `after_last_dream=true` to inspect cleaned excerpts of newly archived conversations and catch any high-signal user preferences, corrections, or project decisions that the main agent forgot to save. Save only truly durable facts (be conservative; skip routine coding Q&A).
+3. If you suspect drifted facts on a specific topic, use `memory_grep_threads` with targeted keywords — **never** try to dump every historical thread end-to-end.
 
 ## Phase 3: Consolidate
 1. Run `memory_sleep_run` with `dry_run=false` to apply safe Layer 1 / Layer 2 cleanups (all removed items move safely to the 30-day archive).
