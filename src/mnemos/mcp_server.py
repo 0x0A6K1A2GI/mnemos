@@ -154,6 +154,43 @@ TOOLS: List[Dict[str, Any]] = [
         },
     },
     {
+        "name": "memory_recent_threads",
+        "description": (
+            "Read recent cleaned archived conversation excerpts (e.g. since the last Dream consolidation) "
+            "so memory-dreamer or the agent can catch durable preferences/decisions missed during chat."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "workspace_path": {"type": "string"},
+                "project_only": {"type": "boolean", "default": False},
+                "after_last_dream": {"type": "boolean", "default": False},
+                "since_hours": {"type": "number", "minimum": 0.1},
+                "offset": {"type": "integer", "minimum": 0, "default": 0, "description": "Skip this many matching threads to review the next page."},
+                "max_threads": {"type": "integer", "minimum": 1, "maximum": 20, "default": 8},
+                "max_chars_per_thread": {"type": "integer", "minimum": 500, "maximum": 16000, "default": 4000},
+            },
+        },
+    },
+    {
+        "name": "memory_distill",
+        "description": (
+            "Send eligible archived messages and memory index excerpts to the configured model. "
+            "Even dry_run=true calls the provider and can incur charges, but saves no memories. "
+            "Use conversation_id to limit the scope. Only show_log=true is a local audit."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "conversation_id": {"type": "string", "description": "Optional single conversation ID to distill."},
+                "dry_run": {"type": "boolean", "default": True},
+                "force": {"type": "boolean", "default": False, "description": "Bypass message count, cooldown and recent direct-write checks."},
+                "show_log": {"type": "boolean", "default": False, "description": "Return recent entries from distill.log instead of running."},
+                "log_limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20},
+            },
+        },
+    },
+    {
         "name": "memory_sleep_run",
         "description": (
             "Run local Layer 1 (exact dedup + expired temporary cleanup) and Layer 2 (same-scope vector clustering). "
@@ -299,6 +336,24 @@ class MnemosMcpServer:
                 case_sensitive=bool(args.get("case_sensitive", False)),
                 limit=int(args.get("limit", 20)),
                 context_lines=int(args.get("context_lines", 1)),
+            )
+        if name == "memory_recent_threads":
+            return self.service.recent_threads(
+                workspace_path=args.get("workspace_path"),
+                project_only=bool(args.get("project_only", False)),
+                after_last_dream=bool(args.get("after_last_dream", False)),
+                since_hours=args.get("since_hours"),
+                offset=int(args.get("offset", 0)),
+                max_threads=int(args.get("max_threads", 8)),
+                max_chars_per_thread=int(args.get("max_chars_per_thread", 4000)),
+            )
+        if name == "memory_distill":
+            return self.service.distill(
+                conversation_id=args.get("conversation_id"),
+                dry_run=bool(args.get("dry_run", True)),
+                force=bool(args.get("force", False)),
+                show_log=bool(args.get("show_log", False)),
+                log_limit=int(args.get("log_limit", 20)),
             )
         if name == "memory_sleep_run":
             return self.service.sleep_run(

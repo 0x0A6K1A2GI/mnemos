@@ -1,14 +1,14 @@
 {
   "name": "mnemos",
   "displayName": "Mnemos Memory",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "author": {
     "name": "0x0A6K1A2GI",
     "url": "https://github.com/0x0A6K1A2GI"
   },
   "homepage": "https://github.com/0x0A6K1A2GI/mnemos",
   "repository": "https://github.com/0x0A6K1A2GI/mnemos",
-  "description": "Local-first hybrid long-term memory plugin: transparent Markdown source of truth, SQLite FTS5 + optional vector search, thread archiving, and zero-extra-cost Auto Dream consolidation.",
+  "description": "Local-first hybrid long-term memory plugin: transparent Markdown source of truth, SQLite FTS5 + optional vector search, thread archiving, optional gated batch distillation, and Auto Dream consolidation.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "搜索我们的历史记忆并总结你目前记住的关于我与当前项目的上下文",

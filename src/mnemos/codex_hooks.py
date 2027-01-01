@@ -6,7 +6,7 @@ import json
 import sys
 from typing import Any, Dict
 
-from .hooks import recall_context, reset_recall, startup_context, tidy_if_due
+from .hooks import finish_stop, recall_context, reset_recall, startup_context
 from .paths import derive_project_key
 from .sanitize import is_substantive_query, scan_risks
 from .service import MnemosService
@@ -51,8 +51,9 @@ def handle_codex_hook(payload: Dict[str, Any]) -> Dict[str, Any]:
         # before sending them to search or persisting any extra copies.
         if scan_risks(text):
             text = ""
+        archived = False
         if svc.cfg["codex"]["archive_threads"] and text and payload.get("turn_id"):
-            archive_codex_message(
+            archived = archive_codex_message(
                 svc.data_dir,
                 conv_id,
                 project_key,
@@ -61,7 +62,9 @@ def handle_codex_hook(payload: Dict[str, Any]) -> Dict[str, Any]:
                 text,
             )
         if not is_prompt:
-            tidy_if_due(svc)
+            # Disabled capture, filtered messages and replayed events must
+            # never submit older conversations for background processing.
+            finish_stop(svc, conv_id if archived else None)
             return {}
         if not is_substantive_query(text):
             return {}

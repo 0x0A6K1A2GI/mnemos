@@ -6,9 +6,10 @@ Mnemos gives Antigravity and Codex persistent memory backed by local Markdown fi
 
 - Mnemos stores each note as **Markdown with YAML frontmatter** under the host's `memories/` directory. Set `MNEMOS_MEMORY_DIR` to use a custom folder, such as an Obsidian vault.
 - **200-line / 25 KB `MEMORY.md` index cap**: Startup context stays fast and bounded per scope (`global` + git-worktree-aware `project:<key>`).
-- **Hybrid retrieval with graceful degradation**: Built-in SQLite FTS5 (`trigram` for CJK/code substrings + `unicode61` for English words + short-term fallback) plus optional normalized vector search (Ollama / OpenAI / Gemini) fused via RRF.
+- **Hybrid retrieval** combines SQLite FTS5 (`trigram` for CJK and code, `unicode61` for words) with optional vector search via RRF. Set `retrieval.min_vector_cosine` to adjust the similarity threshold (default `0.38`).
 - **Conversation archive and exact search**. Antigravity extracts messages from its transcript. Codex can capture prompts and replies using hooks when you enable archiving.
-- **Dream maintenance**. Both hosts support local cleanup and vector clustering. Antigravity delegates consolidation to `memory-dreamer`. Codex runs the Dream skill using the same MCP tools.
+- **Optional background distillation** extracts durable facts from the active conversation using a separately configured model.
+- **Dream maintenance** includes local cleanup, vector clustering and review of recent conversations. Antigravity delegates consolidation to `memory-dreamer`. Codex runs the Dream skill with the same MCP tools.
 - **30-day archive & atomic merge**: Soft deletions and consolidation merges write and verify before archiving old entries so memories are never lost on write failures.
 
 ## Installation & Validation
@@ -28,7 +29,7 @@ Review the three plugin hooks in the CLI with `/hooks` or in the desktop app und
 | --- | --- |
 | `SessionStart` | Syncs Markdown, supplies global and current-project indexes, and resets recall deduplication after compaction or clearing. |
 | `UserPromptSubmit` | Searches relevant notes once per prompt and supplies new matches as additional context. |
-| `Stop` | Runs hourly cleanup when due. With archiving enabled, records the assistant reply for the submitted turn. |
+| `Stop` | Records the reply if archiving is on, runs hourly cleanup when due and checks the current thread for optional background distillation. |
 
 Ask Codex to save a preference with Mnemos, then ask about it in a new conversation. Use `memory_admin(action="stats")` to inspect the active data directory and memory counts.
 
@@ -53,6 +54,14 @@ Or validate and install from a local clone:
 agy plugin validate --strict .
 agy plugin install .
 ```
+
+## Optional background distillation
+
+Automatic distillation is **off by default**. Set `distill.provider` (`ollama`, `openai` or `gemini`), `distill.model` and any provider-specific settings through `memory_admin(action="configure")`. Store only an environment variable name in `distill.api_key_env`. Enable `distill.enabled` separately from chat archiving. Codex requires both `codex.archive_threads` and `distill.enabled` for automatic runs.
+
+The Stop hook schedules only the active conversation. By default it waits for four new messages, allows 15 minutes between batches and suppresses redundant work after direct memory writes. Each batch reads up to `distill.max_chars_per_run` characters of messages. Unprocessed text stays pending for the next eligible run, including the remainder of an oversized message.
+
+**Privacy and cost.** Manual `memory_distill` calls can send archived messages and excerpts from global and project indexes to the configured model, even when automatic runs are off. A preview (`dry_run=true`) can incur charges and does not advance the cursor. Supply `conversation_id` to limit the request to one thread. Omitting it includes all eligible threads in the store. Use `memory_distill(show_log=true)` to inspect the local audit log without calling a model.
 
 ## Optional Embedding Setup
 

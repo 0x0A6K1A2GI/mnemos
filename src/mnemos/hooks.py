@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from .distill import has_ready_distill_work
 from .maintenance import check_dream_gate
 from .markdown_store import atomic_write_text
 from .paths import SCOPE_GLOBAL, derive_project_key
@@ -161,7 +163,32 @@ def handle_pre_invocation(payload: Dict[str, Any], service: Optional[MnemosServi
     return _inject_steps(recall_context(svc, query, paths, conv_id, _state_path(payload, svc.data_dir)))
 
 
-def handle_stop(payload: Dict[str, Any], service: Optional[MnemosService] = None) -> Dict[str, Any]:
+def _spawn_detached_distill(data_dir: Path, conversation_id: str) -> bool:
+    """Spawn detached background distillation worker without blocking the Stop hook."""
+    plugin_root = Path(__file__).resolve().parent.parent.parent
+    worker = plugin_root / "scripts" / "bg_distill.py"
+    if not worker.is_file():
+        return False
+    try:
+        subprocess.Popen(
+            [sys.executable, str(worker), "--data-dir", str(data_dir), "--conversation-id", conversation_id],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+            close_fds=True,
+        )
+        return True
+    except OSError:
+        return False
+
+
+def handle_stop(
+    payload: Dict[str, Any],
+    service: Optional[MnemosService] = None,
+    *,
+    spawn_bg_distill: bool = True,
+) -> Dict[str, Any]:
     if payload.get("continuationActive"):
         return {}
     reason = str(payload.get("terminationReason") or "")
@@ -180,8 +207,17 @@ def handle_stop(payload: Dict[str, Any], service: Optional[MnemosService] = None
             workspace_paths=workspace_paths,
         )
 
-    tidy_if_due(svc)
+    finish_stop(svc, conv_id if spawn_bg_distill else None)
     return {}
+
+
+def finish_stop(svc: MnemosService, conversation_id: Optional[str]) -> None:
+    """Run local cleanup independently of the optional per-thread LLM job."""
+    tidy_if_due(svc)
+    # Bind both the gate and the worker to the triggering thread. A shared
+    # store can contain unrelated conversations from other projects or hosts.
+    if conversation_id and has_ready_distill_work(svc.data_dir, svc.cfg, conversation_id=conversation_id):
+        _spawn_detached_distill(svc.data_dir, conversation_id)
 
 
 def tidy_if_due(svc: MnemosService) -> None:

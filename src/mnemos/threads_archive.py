@@ -14,7 +14,8 @@ _SAFE_ID_RE = re.compile(r"[^A-Za-z0-9_.-]+")
 _HEADER_RE = re.compile(r"^###\s+(User|Assistant)\s+\(([^)]+)\)\s+\[step\s+(\d+)\]")
 
 
-def _safe_conv_filename(conversation_id: str) -> str:
+def thread_filename(conversation_id: str) -> str:
+    """Use the same filename when recording a thread and scheduling its distillation."""
     cleaned = _SAFE_ID_RE.sub("_", conversation_id.strip()).strip("._") or "session"
     return f"{cleaned[:96]}.md"
 
@@ -53,17 +54,17 @@ def _render_thread_file(meta: Dict[str, Any], body: str) -> str:
 
 def archive_codex_message(
     data_dir: Path, conversation_id: str, project_key: Optional[str], turn_id: str, role: str, text: str
-) -> None:
-    """Record only public hook fields, without parsing Codex's internal transcript."""
-    path = data_dir / "threads" / _safe_conv_filename(conversation_id)
+) -> bool:
+    """Return true only when this event appended a new message to the archive."""
+    path = data_dir / "threads" / thread_filename(conversation_id)
     with file_lock(data_dir / ".codex_threads.lock"):
         meta, body = _parse_thread_header(path.read_text(encoding="utf-8")) if path.exists() else ({}, "")
         same_turn = meta.get("last_turn_id") == turn_id
         # Ignore duplicate events and orphan replies (e.g. archiving enabled mid-turn).
         if role == "User" and same_turn:
-            return
+            return False
         if role == "Assistant" and (not same_turn or meta.get("last_role") != "User"):
-            return
+            return False
 
         now = iso_utc()
         step = int(meta.get("message_count", "0"))
@@ -79,6 +80,7 @@ def archive_codex_message(
             "last_role": role,
         }
         atomic_write_text(path, _render_thread_file(header, f"{body.rstrip()}\n\n{block}"))
+        return True
 
 
 def archive_transcript_incremental(
@@ -94,7 +96,7 @@ def archive_transcript_incremental(
 
     threads_dir = data_dir / "threads"
     threads_dir.mkdir(parents=True, exist_ok=True)
-    out_path = threads_dir / _safe_conv_filename(conversation_id)
+    out_path = threads_dir / thread_filename(conversation_id)
 
     prev_meta: Dict[str, str] = {}
     prev_body = ""
@@ -209,7 +211,7 @@ def grep_threads(
     ctx_n = max(0, min(5, int(context_lines)))
 
     for path in files:
-        if conversation_id and path.name != _safe_conv_filename(conversation_id):
+        if conversation_id and path.name != thread_filename(conversation_id):
             continue
         try:
             raw = path.read_text(encoding="utf-8", errors="replace")
@@ -251,3 +253,129 @@ def grep_threads(
                     return {"matches": matches, "searched_threads": searched, "truncated": True}
 
     return {"matches": matches, "searched_threads": searched, "truncated": False}
+
+
+def parse_thread_messages(body: str, *, after_step_index: int = -1) -> List[Dict[str, Any]]:
+    """Parse archived thread Markdown body into structured message blocks after a step cursor."""
+    messages: List[Dict[str, Any]] = []
+    cur: Optional[Dict[str, Any]] = None
+    buf: List[str] = []
+
+    def _flush() -> None:
+        if cur is not None:
+            text = "\n".join(buf).strip()
+            if text and cur["step_index"] > after_step_index:
+                cur["content"] = text
+                messages.append(cur)
+
+    for line in body.splitlines():
+        hm = _HEADER_RE.match(line)
+        if hm:
+            _flush()
+            cur = {
+                "role": hm.group(1),
+                "timestamp": hm.group(2),
+                "step_index": int(hm.group(3)),
+            }
+            buf = []
+        elif cur is not None:
+            buf.append(line)
+    _flush()
+    return messages
+
+
+def read_thread_record(path: Path, *, after_step_index: int = -1) -> Optional[Dict[str, Any]]:
+    """Read one archived thread's metadata and message blocks after after_step_index."""
+    try:
+        raw = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    meta, body = _parse_thread_header(raw)
+    proj = meta.get("project_key")
+    if proj in ("", "null"):
+        proj = None
+    try:
+        last_step = int(meta.get("last_step_index", "-1"))
+    except ValueError:
+        last_step = -1
+    try:
+        msg_count = int(meta.get("message_count", "0"))
+    except ValueError:
+        msg_count = 0
+
+    msgs = parse_thread_messages(body, after_step_index=after_step_index)
+    return {
+        "conversation_id": meta.get("conversation_id") or path.stem,
+        "project_key": proj,
+        "created_at": meta.get("created_at") or "",
+        "updated_at": meta.get("updated_at") or "",
+        "last_step_index": last_step,
+        "message_count": msg_count,
+        "file_path": str(path),
+        "file_mtime": path.stat().st_mtime,
+        "messages": msgs,
+    }
+
+
+def list_recent_threads(
+    data_dir: Path,
+    *,
+    since_ts: Optional[float] = None,
+    project_key: Optional[str] = None,
+    offset: int = 0,
+    max_threads: int = 8,
+    max_chars_per_thread: int = 4000,
+) -> Dict[str, Any]:
+    """Return recent cleaned archived threads for memory-dreamer or batch distillation."""
+    threads_dir = data_dir / "threads"
+    if not threads_dir.is_dir():
+        return {"threads": [], "total_available": 0}
+
+    # Break timestamp ties consistently when a Dream review spans multiple pages.
+    files = sorted(threads_dir.glob("*.md"), key=lambda p: (p.stat().st_mtime, p.name), reverse=True)
+    out: List[Dict[str, Any]] = []
+    matched_total = 0
+
+    for path in files:
+        try:
+            st_mtime = path.stat().st_mtime
+        except OSError:
+            continue
+        if since_ts is not None and st_mtime <= since_ts:
+            continue
+        rec = read_thread_record(path)
+        if rec is None:
+            continue
+        if project_key and rec["project_key"] != project_key:
+            continue
+        matched_total += 1
+        if matched_total <= offset or len(out) >= max_threads:
+            continue
+
+        # Build bounded transcript excerpt keeping most recent messages within char cap
+        rendered_blocks: List[str] = []
+        used = 0
+        for msg in reversed(rec["messages"]):
+            block = f"[{msg['role']} @ {msg['timestamp']}]\n{msg['content']}"
+            if used + len(block) > max_chars_per_thread and rendered_blocks:
+                break
+            rendered_blocks.append(block)
+            used += len(block) + 2
+        rendered_blocks.reverse()
+        excerpt = "\n\n".join(rendered_blocks)
+        if len(excerpt) > max_chars_per_thread:
+            excerpt = excerpt[-max_chars_per_thread:]
+
+        out.append(
+            {
+                "conversation_id": rec["conversation_id"],
+                "project_key": rec["project_key"],
+                "created_at": rec["created_at"],
+                "updated_at": rec["updated_at"],
+                "last_step_index": rec["last_step_index"],
+                "message_count": rec["message_count"],
+                "excerpt": excerpt,
+            }
+        )
+
+    return {"threads": out, "total_available": matched_total}

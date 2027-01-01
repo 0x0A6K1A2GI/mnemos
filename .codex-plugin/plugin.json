@@ -1,6 +1,6 @@
 {
   "name": "mnemos",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Remember user preferences and project decisions in local Markdown with full-text and optional vector search.",
   "author": { "name": "0x0A6K1A2GI" },
   "license": "MIT",

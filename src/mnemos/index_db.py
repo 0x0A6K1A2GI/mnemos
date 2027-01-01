@@ -485,6 +485,7 @@ class IndexDB:
         mem_type: Optional[str] = None,
         limit: int = 5,
         min_score: float = 0.005,
+        min_vector_cosine: float = 0.38,
         fts_weight: float = 0.5,
         vector_weight: float = 0.5,
         project_boost: float = 1.15,
@@ -607,7 +608,7 @@ class IndexDB:
                         for vr in vec_rows:
                             v_arr = unpack_vector(bytes(vr["vec"]))
                             cos = cosine_normalized(q_vec, v_arr)
-                            if cos >= MIN_VECTOR_COSINE:
+                            if cos >= min_vector_cosine:
                                 scored_pairs.append((cos, str(vr["memory_id"])))
                         scored_pairs.sort(reverse=True)
                         for idx, (cos, mid) in enumerate(scored_pairs[:fetch_k], start=1):
