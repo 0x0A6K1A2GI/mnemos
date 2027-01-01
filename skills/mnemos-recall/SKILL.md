@@ -14,14 +14,15 @@ Use a two-layer search strategy to retrieve both curated long-term facts and exa
 ## Workflow
 
 1. **Respect user-set boundaries first**:
-   - If the user asks about a specific project only, pass `scope="project"` and `workspace_path`.
+   - Pass the active `workspace_path` when searching project memories. For project-only requests, use `scope="project"` for curated search and `project_only=true` for thread grep.
    - If the user restricts search to a specific time window or topic, keep queries focused on that scope.
 2. **Layer 1 — Hybrid curated memory search**:
    - Call `memory_search` with the user's natural-language query in its **original language** (never translate Chinese queries into English; preserve project names, error codes, versions, and dates verbatim).
    - If a hit summary looks relevant, call `memory_get` to inspect the full Markdown content and `source_timestamp`.
 3. **Layer 2 — Exact conversation archive grep**:
    - Call `memory_grep_threads` with key terms, filenames, error strings, or identifiers to find exact historical quotes in archived threads.
-   - Always try both layers when one returns sparse or uncertain results.
+   - Always try both layers when one returns sparse or uncertain results, within the user's requested scope.
+   - In Codex, check `codex_archive_threads` in `memory_admin(action="stats")` when explaining missing history. Only previously archived messages are searchable. Never enable archiving as part of recall.
 4. **Synthesize accurately**:
    - Distinguish between curated memory facts and raw conversation quotes.
    - Cite absolute dates from `source_timestamp` or thread timestamps rather than guessing relative time.

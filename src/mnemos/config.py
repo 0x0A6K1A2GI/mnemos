@@ -11,6 +11,8 @@ from typing import Any, Dict
 
 DEFAULT_CONFIG: Dict[str, Any] = {
     "memory_dir": None,
+    # Keep a second copy of Codex conversations only when explicitly enabled.
+    "codex": {"archive_threads": False},
     "embedding": {
         "provider": "none",  # none | ollama | openai | gemini
         "model": "",
@@ -61,6 +63,8 @@ def _deep_merge(base: Dict[str, Any], patch: Dict[str, Any]) -> Dict[str, Any]:
 def validate_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
     """Validate and normalize merged configuration."""
     merged = _deep_merge(DEFAULT_CONFIG, cfg)
+    if not isinstance(merged["codex"]["archive_threads"], bool):
+        raise ValueError("codex.archive_threads must be a boolean.")
     emb = merged["embedding"]
     provider = str(emb.get("provider") or "none").strip().lower()
     if provider not in VALID_PROVIDERS:

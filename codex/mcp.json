@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "mnemos_memory": {
+      "command": "python3",
+      "cwd": "./",
+      "args": ["-IB", "scripts/codex_plugin.py", "--mcp"],
+      "env_vars": [
+        "CODEX_HOME",
+        "MNEMOS_DATA_DIR",
+        "MNEMOS_MEMORY_DIR",
+        "MNEMOS_EMBEDDING_PROVIDER",
+        "MNEMOS_EMBEDDING_MODEL",
+        "MNEMOS_EMBEDDING_BASE_URL",
+        "MNEMOS_EMBEDDING_API_KEY_ENV",
+        "OLLAMA_HOST"
+      ]
+    }
+  }
+}

@@ -29,3 +29,4 @@ Guide the user to configure optional vector semantic search or custom storage pa
    - Run `memory_admin(action="rebuild_embeddings")` to atomically backfill and validate vectors for all active memories.
    - Run a quick `memory_search` sanity check and confirm whether `mode` reports `"hybrid"` (FTS5 + vector) or `"fts_only"` (fallback).
 5. If `memory_dir` was changed (e.g., to an Obsidian Vault folder), run `memory_admin(action="rebuild_index")` so SQLite indexes all Markdown files in the new root.
+6. In Codex, only enable conversation archiving on explicit request. Use `memory_admin(action="configure", config={"codex":{"archive_threads":true}})` to store future prompts and replies locally. Set it to `false` to stop capture. Existing files remain searchable.

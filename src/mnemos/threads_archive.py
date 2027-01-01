@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from .markdown_store import atomic_write_text, iso_utc
+from .markdown_store import atomic_write_text, file_lock, iso_utc
 from .sanitize import extract_user_text
 
 _SAFE_ID_RE = re.compile(r"[^A-Za-z0-9_.-]+")
@@ -36,8 +36,7 @@ def _parse_thread_header(text: str) -> tuple[Dict[str, str], str]:
 
 def _render_thread_file(meta: Dict[str, Any], body: str) -> str:
     lines = ["---"]
-    for key in ("conversation_id", "project_key", "created_at", "updated_at", "last_step_index", "message_count"):
-        val = meta.get(key)
+    for key, val in meta.items():
         if val is None:
             lines.append(f"{key}: null")
         elif isinstance(val, int):
@@ -50,6 +49,36 @@ def _render_thread_file(meta: Dict[str, Any], body: str) -> str:
         lines.append(body.strip())
         lines.append("")
     return "\n".join(lines)
+
+
+def archive_codex_message(
+    data_dir: Path, conversation_id: str, project_key: Optional[str], turn_id: str, role: str, text: str
+) -> None:
+    """Record only public hook fields, without parsing Codex's internal transcript."""
+    path = data_dir / "threads" / _safe_conv_filename(conversation_id)
+    with file_lock(data_dir / ".codex_threads.lock"):
+        meta, body = _parse_thread_header(path.read_text(encoding="utf-8")) if path.exists() else ({}, "")
+        same_turn = meta.get("last_turn_id") == turn_id
+        # Ignore duplicate events and orphan replies (e.g. archiving enabled mid-turn).
+        if role == "User" and same_turn:
+            return
+        if role == "Assistant" and (not same_turn or meta.get("last_role") != "User"):
+            return
+
+        now = iso_utc()
+        step = int(meta.get("message_count", "0"))
+        block = f"### {role} ({now}) [step {step}]\n\n{text}"
+        header = {
+            "conversation_id": conversation_id,
+            "project_key": project_key,
+            "created_at": meta.get("created_at", now),
+            "updated_at": now,
+            "last_step_index": step,
+            "message_count": step + 1,
+            "last_turn_id": turn_id,
+            "last_role": role,
+        }
+        atomic_write_text(path, _render_thread_file(header, f"{body.rstrip()}\n\n{block}"))
 
 
 def archive_transcript_incremental(

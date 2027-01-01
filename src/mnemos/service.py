@@ -403,6 +403,7 @@ class MnemosService:
                 "indexes": indexes,
                 "archive_count": len(self.store.list_archive(limit=500)),
                 "archived_threads_count": thread_count,
+                "codex_archive_threads": self.cfg["codex"]["archive_threads"],
                 "vector_status": self.index.vector_status(self.embeddings),
                 "dream_gate": check_dream_gate(self.data_dir, self.cfg["dream"], ignore_throttle=True),
                 "sync": sync_info,

@@ -135,7 +135,7 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "memory_grep_threads",
         "description": (
-            "Search exact keywords or regex patterns across archived conversation threads ($PLUGIN_DATA/threads/). "
+            "Search exact keywords or regex patterns across archived conversation threads. "
             "Use alongside memory_search to recall exact terms, error codes, or quotes."
         ),
         "inputSchema": {

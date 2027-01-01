@@ -13,12 +13,14 @@ Consolidate and defragment the Mnemos memory store safely without risking data l
 
 ## Workflow
 
-1. **Check current health**:
+1. **Check current health**
    - Call `memory_admin` with `action="stats"` (passing `workspace_path` when inside a workspace).
    - Call `memory_sleep_run` with `dry_run=true` to inspect exact duplicates, expired temporary memories, and vector candidate clusters.
-2. **Delegate deep consolidation to `memory-dreamer`**:
-   - Invoke the bundled `memory-dreamer` subagent via `invoke_subagent` (`TypeName: "memory-dreamer"`, `Role: "Memory Consolidator"`), passing the current `workspace_path` and whether the user requested a preview-only audit or full apply.
-   - Wait for `memory-dreamer` to complete its four-phase cycle (Orient -> Gather -> Consolidate -> Prune).
-3. **Present audit report**:
+   - For a preview or audit, report the findings and stop here.
+2. **Apply the requested cleanup**
+   - In Antigravity, invoke the bundled `memory-dreamer` via `invoke_subagent` with the current `workspace_path` and wait for its report.
+   - In Codex, use the Mnemos MCP tools directly. Keep the same scope and workspace for preview and apply. Run `memory_sleep_run` with `dry_run=false`, then inspect remaining candidates with `memory_get`. Use `memory_merge` only for compatible facts in the same scope. Preserve original dates and leave ambiguous conflicts for the user.
+   - In Codex, record a completed full cleanup with `memory_admin(action="mark_dream_complete")`. Skip that step for a partial cleanup.
+3. **Present audit report**
    - Summarize what was merged, archived, or kept, plus the updated `MEMORY.md` line/byte watermark.
    - Remind the user that every archived entry can be restored within 30 days using `memory_archive_manage`.
