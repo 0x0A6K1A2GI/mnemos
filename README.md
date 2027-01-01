@@ -13,9 +13,17 @@ Local-first hybrid long-term memory plugin for Antigravity, combining Claude Cod
 
 ## Installation & Validation
 
+Install directly from GitHub:
+
 ```bash
-agy plugin validate --strict /home/akagisan/ABBSPACE/mnemos
-agy plugin install /home/akagisan/ABBSPACE/mnemos
+agy plugin install https://github.com/0x0A6K1A2GI/mnemos
+```
+
+Or validate and install from a local clone:
+
+```bash
+agy plugin validate --strict .
+agy plugin install .
 ```
 
 ## Optional Embedding Setup
@@ -49,3 +57,7 @@ Or for OpenAI / Gemini (reference an env var name, never paste raw secrets into 
 ```bash
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```
+
+## License
+
+MIT — see [LICENSE](./LICENSE).
