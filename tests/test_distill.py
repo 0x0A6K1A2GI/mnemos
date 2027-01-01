@@ -10,7 +10,9 @@ from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any, Dict, List
+from unittest.mock import patch
 
+from mnemos.codex_hooks import handle_codex_hook
 from mnemos.distill import find_distill_candidates, read_distill_log, run_distill
 from mnemos.maintenance import mark_dream_complete
 from mnemos.markdown_store import utc_now
@@ -228,6 +230,68 @@ class TestBatchDistill(unittest.TestCase):
             self.assertFalse(again["ran"])
             self.assertEqual(again["reason"], "no_eligible_conversations")
 
+    def test_resume_at_unsent_text_across_batch_and_message_boundaries(self) -> None:
+        tr = self.workspace / "long.jsonl"
+        # Split one oversized message, then leave a final reply below the
+        # four-message gate. All three batches must remain independently eligible.
+        long_prompt = "first" + "甲" * 1150 + "last"
+        final_reply = "乙" * 850 + "end"
+        _write_transcript(tr, [(long_prompt, "received"), ("next question", final_reply)])
+        self.svc.archive_transcript(conversation_id="long", transcript_path=tr)
+        self.svc.admin(action="configure", config_patch={"distill": {
+            "provider": "ollama", "model": "test", "max_chars_per_run": 1000, "cooldown_minutes": 0,
+        }})
+
+        with patch("mnemos.distill.DistillLLMClient.complete_json", return_value={"memories": []}) as model:
+            for _ in range(3):
+                self.assertTrue(run_distill(self.svc, dry_run=False)["ran"])
+            self.assertFalse(run_distill(self.svc, dry_run=False)["ran"])
+
+        batches = [call.args[1].split("## New Conversation Messages to Inspect\n")[1] for call in model.call_args_list]
+        self.assertTrue(all(len(batch) <= 1000 for batch in batches))
+        self.assertEqual(sum(batch.count("甲") for batch in batches), 1150)
+        self.assertIn("last", batches[1])
+        self.assertIn("next question", batches[1])
+        self.assertIn(final_reply, batches[2])
+        self.assertEqual([row["messages_inspected"] for row in read_distill_log(self.data_dir)], [1, 3, 1])
+
+    def test_codex_stop_only_schedules_the_archived_conversation(self) -> None:
+        tr = self.workspace / "other.jsonl"
+        _write_transcript(tr, [("Unrelated project", "ok"), ("Other request", "done")])
+        self.svc.archive_transcript(conversation_id="unrelated", transcript_path=tr)
+        payload = {"session_id": "active", "cwd": str(self.workspace)}
+
+        def turn(number: int) -> None:
+            base = {**payload, "turn_id": str(number)}
+            handle_codex_hook(dict(base, hook_event_name="UserPromptSubmit", prompt="Current project"))
+            handle_codex_hook(dict(base, hook_event_name="Stop", last_assistant_message="Current reply"))
+
+        with _MockDistillLLMServer('{"memories": []}') as server:
+            self.svc.admin(action="configure", config_patch={"distill": {
+                "enabled": True, "provider": "ollama", "model": "test", "base_url": server.url,
+            }})
+            # Capture the actual worker command, then run it synchronously below.
+            with patch.dict(os.environ, {"MNEMOS_DATA_DIR": str(self.data_dir)}), patch("mnemos.hooks.subprocess.Popen") as spawn:
+                turn(1)  # Capture is disabled.
+                self.svc.admin(action="configure", config_patch={"codex": {"archive_threads": True}})
+                turn(2)  # Only two new messages, even though another thread is ready.
+                spawn.assert_not_called()
+                turn(3)
+                self.svc.admin(action="configure", config_patch={"codex": {"archive_threads": False}})
+                turn(4)  # Disabling capture must also stop automatic scheduling.
+                spawn.assert_called_once()
+                command = spawn.call_args.args[0]
+
+            subprocess.run(command, check=True, timeout=5)
+            self.assertEqual(len(server.calls), 1)
+            prompt = server.calls[0]["body"]["messages"][-1]["content"]
+            self.assertIn("Current project", prompt)
+            self.assertNotIn("Unrelated project", prompt)
+            stats = self.svc.admin(action="stats")
+            self.assertFalse(stats["codex_archive_threads"])
+            self.assertEqual(stats["distill_status"]["eligible_conversations_now"], 1)
+            self.assertEqual(stats["retrieval"]["min_vector_cosine"], 0.38)
+
     def test_stop_hook_spawns_detached_bg_worker_end_to_end(self) -> None:
         tr = Path(self.tmp.name) / "t3.jsonl"
         _write_transcript(
@@ -320,6 +384,11 @@ class TestBatchDistill(unittest.TestCase):
         recent = self.svc.recent_threads(after_last_dream=True)
         cids = [t["conversation_id"] for t in recent["threads"]]
         self.assertEqual(cids, ["conv-new"])
+        page = self.svc.recent_threads(max_threads=1, offset=1)
+        self.assertEqual(page["total_available"], 2)
+        self.assertEqual(page["threads"][0]["conversation_id"], "conv-old")
+        with self.assertRaisesRegex(ValueError, "workspace_path"):
+            self.svc.recent_threads(project_only=True)
 
 
 if __name__ == "__main__":

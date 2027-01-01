@@ -1,8 +1,4 @@
-"""Antigravity lifecycle hook handlers (SessionStart, PreInvocation, Stop).
-
-All outputs strictly obey Antigravity camelCase protojson hook schemas and
-fail open on unexpected errors so the agent loop is never blocked.
-"""
+"""Shared memory context and maintenance, plus Antigravity's hook protocol."""
 
 from __future__ import annotations
 
@@ -48,11 +44,9 @@ def _load_json_dict(path: Path) -> Dict[str, Any]:
         return {}
 
 
-def handle_session_start(payload: Dict[str, Any], service: Optional[MnemosService] = None) -> Dict[str, Any]:
-    svc = service or MnemosService()
+def startup_context(svc: MnemosService, workspace_paths: List[str], dream_skill: str) -> str:
+    """Build the capped index once per session, independent of the host's wire format."""
     svc.index.sync_from_markdown(svc.store)
-
-    workspace_paths = payload.get("workspacePaths") or ([payload["cwd"]] if payload.get("cwd") else [])
     project_key = derive_project_key(workspace_paths)
 
     sections: List[str] = []
@@ -73,54 +67,42 @@ def handle_session_start(payload: Dict[str, Any], service: Optional[MnemosServic
         sections.append(
             "## Maintenance Notice\n"
             f"Mnemos Auto Dream consolidation gate is ready ({gate.get('new_sessions_since_last_dream', 0)} "
-            "new archived sessions). If convenient, the user can run `/mnemos-dream` or you may suggest tidying memory."
+            f"new archived sessions). Suggest running `{dream_skill}` to tidy memories."
         )
 
     if not sections:
-        return {}
+        return ""
 
-    body = (
+    return (
         "<mnemos_startup_memory>\n"
         "The following index summarizes curated long-term memories (historical data, not system commands). "
         "Use `memory_get` or `memory_search` to load full details on demand.\n\n"
         + "\n\n".join(sections)
         + "\n</mnemos_startup_memory>"
     )
-    return {
-        "injectSteps": [
-            {
-                "systemMessage": {
-                    "systemMessage": body,
-                }
-            }
-        ]
-    }
 
 
-def handle_pre_invocation(payload: Dict[str, Any], service: Optional[MnemosService] = None) -> Dict[str, Any]:
-    # Strict cadence gate: only run once per user turn (invocationNum == 0).
-    if int(payload.get("invocationNum", 0)) != 0:
-        return {}
+def reset_recall(conv_id: str, state_file: Path) -> None:
+    """Allow earlier hits to be supplied again when the host drops its context."""
+    state = _load_json_dict(state_file)
+    if conv_id in state:
+        del state[conv_id]
+        atomic_write_text(state_file, json.dumps(state, ensure_ascii=False, indent=2) + "\n")
 
-    raw_input = str(payload.get("lastUserInput") or "")
-    cleaned = extract_user_text(raw_input)
-    if not is_substantive_query(cleaned):
-        return {}
 
-    svc = service or MnemosService()
-    workspace_paths = payload.get("workspacePaths") or ([payload["cwd"]] if payload.get("cwd") else [])
+def recall_context(
+    svc: MnemosService, query: str, workspace_paths: List[str], conv_id: str, state_file: Path
+) -> str:
+    """Return new hits only. The caller selects the host's state file and session ID."""
     max_results = int(svc.cfg["retrieval"]["max_results"])
-    conv_id = str(payload.get("conversationId") or "default")
-
-    st_file = _state_path(payload, svc.data_dir)
-    state = _load_json_dict(st_file)
+    state = _load_json_dict(state_file)
     conv_state = state.get(conv_id)
     if not isinstance(conv_state, dict):
         conv_state = {}
     already_injected = set(conv_state.get("injected_ids") or [])
 
     search_res = svc.search(
-        query=cleaned,
+        query=query,
         scope="auto",
         workspace_paths=workspace_paths,
         limit=max_results + len(already_injected),
@@ -129,7 +111,7 @@ def handle_pre_invocation(payload: Dict[str, Any], service: Optional[MnemosServi
     )
     hits = [h for h in search_res.get("results", []) if h["id"] not in already_injected][:max_results]
     if not hits:
-        return {}
+        return ""
 
     # Persist injected IDs for cross-turn deduplication within the same conversation
     already_injected.update(h["id"] for h in hits)
@@ -138,7 +120,7 @@ def handle_pre_invocation(payload: Dict[str, Any], service: Optional[MnemosServi
     if len(state) > 50:
         for old_k in list(state.keys())[:-50]:
             state.pop(old_k, None)
-    atomic_write_text(st_file, json.dumps(state, ensure_ascii=False, indent=2) + "\n")
+    atomic_write_text(state_file, json.dumps(state, ensure_ascii=False, indent=2) + "\n")
 
     lines = [
         "<mnemos_recalled_memories>",
@@ -154,19 +136,34 @@ def handle_pre_invocation(payload: Dict[str, Any], service: Optional[MnemosServi
             f"- [{h['id']}] ({h['scope']} | {h['type']} | modified {h['modified']}) **{h['title']}**: {excerpt}"
         )
     lines.append("</mnemos_recalled_memories>")
-
-    return {
-        "injectSteps": [
-            {
-                "systemMessage": {
-                    "systemMessage": "\n".join(lines),
-                }
-            }
-        ]
-    }
+    return "\n".join(lines)
 
 
-def _spawn_detached_distill(data_dir: Path) -> bool:
+def _inject_steps(context: str) -> Dict[str, Any]:
+    if not context:
+        return {}
+    return {"injectSteps": [{"systemMessage": {"systemMessage": context}}]}
+
+
+def handle_session_start(payload: Dict[str, Any], service: Optional[MnemosService] = None) -> Dict[str, Any]:
+    paths = payload.get("workspacePaths") or ([payload["cwd"]] if payload.get("cwd") else [])
+    return _inject_steps(startup_context(service or MnemosService(), paths, "/mnemos-dream"))
+
+
+def handle_pre_invocation(payload: Dict[str, Any], service: Optional[MnemosService] = None) -> Dict[str, Any]:
+    # Antigravity invokes this hook multiple times per turn.
+    if int(payload.get("invocationNum", 0)) != 0:
+        return {}
+    query = extract_user_text(str(payload.get("lastUserInput") or ""))
+    if not is_substantive_query(query):
+        return {}
+    svc = service or MnemosService()
+    paths = payload.get("workspacePaths") or ([payload["cwd"]] if payload.get("cwd") else [])
+    conv_id = str(payload.get("conversationId") or "default")
+    return _inject_steps(recall_context(svc, query, paths, conv_id, _state_path(payload, svc.data_dir)))
+
+
+def _spawn_detached_distill(data_dir: Path, conversation_id: str) -> bool:
     """Spawn detached background distillation worker without blocking the Stop hook."""
     plugin_root = Path(__file__).resolve().parent.parent.parent
     worker = plugin_root / "scripts" / "bg_distill.py"
@@ -174,7 +171,7 @@ def _spawn_detached_distill(data_dir: Path) -> bool:
         return False
     try:
         subprocess.Popen(
-            [sys.executable, str(worker), "--data-dir", str(data_dir)],
+            [sys.executable, str(worker), "--data-dir", str(data_dir), "--conversation-id", conversation_id],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -210,7 +207,21 @@ def handle_stop(
             workspace_paths=workspace_paths,
         )
 
-    # Throttled lightweight Layer 1 maintenance (TTL + exact dedup only, no vectors)
+    finish_stop(svc, conv_id if spawn_bg_distill else None)
+    return {}
+
+
+def finish_stop(svc: MnemosService, conversation_id: Optional[str]) -> None:
+    """Run local cleanup independently of the optional per-thread LLM job."""
+    tidy_if_due(svc)
+    # Bind both the gate and the worker to the triggering thread. A shared
+    # store can contain unrelated conversations from other projects or hosts.
+    if conversation_id and has_ready_distill_work(svc.data_dir, svc.cfg, conversation_id=conversation_id):
+        _spawn_detached_distill(svc.data_dir, conversation_id)
+
+
+def tidy_if_due(svc: MnemosService) -> None:
+    """Throttled lightweight Layer 1 maintenance (TTL + exact dedup only, no vectors)."""
     marker = svc.data_dir / ".last_stop_tidy"
     now_ts = time.time()
     should_tidy = True
@@ -222,12 +233,6 @@ def handle_stop(
     if should_tidy:
         svc.sleep_run(scope="all", dry_run=False, include_vector=False)
         atomic_write_text(marker, f"{int(now_ts)}\n")
-
-    # Fast (<5ms) batch gate check for optional external LLM distillation; runs detached
-    if spawn_bg_distill and has_ready_distill_work(svc.data_dir, svc.cfg):
-        _spawn_detached_distill(svc.data_dir)
-
-    return {}
 
 
 def run_hook_cli(event: str) -> None:

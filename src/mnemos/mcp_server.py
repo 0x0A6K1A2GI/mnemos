@@ -135,7 +135,7 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "memory_grep_threads",
         "description": (
-            "Search exact keywords or regex patterns across archived conversation threads ($PLUGIN_DATA/threads/). "
+            "Search exact keywords or regex patterns across archived conversation threads. "
             "Use alongside memory_search to recall exact terms, error codes, or quotes."
         ),
         "inputSchema": {
@@ -166,6 +166,7 @@ TOOLS: List[Dict[str, Any]] = [
                 "project_only": {"type": "boolean", "default": False},
                 "after_last_dream": {"type": "boolean", "default": False},
                 "since_hours": {"type": "number", "minimum": 0.1},
+                "offset": {"type": "integer", "minimum": 0, "default": 0, "description": "Skip this many matching threads to review the next page."},
                 "max_threads": {"type": "integer", "minimum": 1, "maximum": 20, "default": 8},
                 "max_chars_per_thread": {"type": "integer", "minimum": 500, "maximum": 16000, "default": 4000},
             },
@@ -174,15 +175,16 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "memory_distill",
         "description": (
-            "Run or preview batch memory distillation over eligible archived threads using the configured "
-            "cheap external LLM API (defaults to dry_run=true for safe inspection; pass show_log=true to audit past runs)."
+            "Send eligible archived messages and memory index excerpts to the configured model. "
+            "Even dry_run=true calls the provider and can incur charges, but saves no memories. "
+            "Use conversation_id to limit the scope. Only show_log=true is a local audit."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "conversation_id": {"type": "string", "description": "Optional single conversation ID to distill."},
                 "dry_run": {"type": "boolean", "default": True},
-                "force": {"type": "boolean", "default": False, "description": "Bypass min_new_messages and cooldown gates."},
+                "force": {"type": "boolean", "default": False, "description": "Bypass message count, cooldown and recent direct-write checks."},
                 "show_log": {"type": "boolean", "default": False, "description": "Return recent entries from distill.log instead of running."},
                 "log_limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20},
             },
@@ -341,6 +343,7 @@ class MnemosMcpServer:
                 project_only=bool(args.get("project_only", False)),
                 after_last_dream=bool(args.get("after_last_dream", False)),
                 since_hours=args.get("since_hours"),
+                offset=int(args.get("offset", 0)),
                 max_threads=int(args.get("max_threads", 8)),
                 max_chars_per_thread=int(args.get("max_chars_per_thread", 4000)),
             )

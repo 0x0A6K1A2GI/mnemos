@@ -32,7 +32,7 @@ from .markdown_store import (
 )
 from .paths import SCOPE_GLOBAL
 from .sanitize import scan_risks
-from .threads_archive import read_thread_record
+from .threads_archive import read_thread_record, thread_filename
 
 if TYPE_CHECKING:
     from .service import MnemosService
@@ -331,6 +331,30 @@ def parse_distill_json(raw_text: str) -> Dict[str, Any]:
     raise DistillError("Distill JSON missing 'memories' array.")
 
 
+def _message_header(msg: Dict[str, Any]) -> str:
+    return f"[{msg['role']} @ {msg['timestamp']}]\n"
+
+
+def _take_messages(
+    messages: List[Dict[str, Any]], max_chars: int, offset: int
+) -> Tuple[List[Dict[str, Any]], int]:
+    """Fit complete messages first. Only split a message too large for a fresh batch."""
+    selected: List[Dict[str, Any]] = []
+    remaining = max_chars
+    for msg in messages:
+        content = msg["content"][offset:]
+        available = remaining - len(_message_header(msg))
+        if len(content) > available:
+            if selected:
+                break
+            # Resume at this character on the next run. The step is still incomplete.
+            return [{**msg, "content": content[:available]}], offset + available
+        selected.append({**msg, "content": content})
+        remaining = available - len(content) - 2  # blank line between messages
+        offset = 0
+    return selected, 0
+
+
 def find_distill_candidates(
     data_dir: Path,
     distill_cfg: Dict[str, Any],
@@ -356,7 +380,10 @@ def find_distill_candidates(
     ready: List[Dict[str, Any]] = []
     skipped: List[Dict[str, Any]] = []
 
-    files = sorted(threads_dir.glob("*.md"), key=lambda p: p.stat().st_mtime, reverse=True)
+    if conversation_id:
+        files = [threads_dir / thread_filename(conversation_id)]
+    else:
+        files = sorted(threads_dir.glob("*.md"), key=lambda p: p.stat().st_mtime, reverse=True)
     for path in files:
         rec = read_thread_record(path)
         if rec is None:
@@ -373,7 +400,8 @@ def find_distill_candidates(
 
         if not force:
             # Gate 1: Message count threshold (avoid single-turn noise)
-            if len(new_msgs) < min_msgs:
+            # A tail already passed the size gate with its original batch.
+            if len(new_msgs) < min_msgs and not cstate.get("has_more"):
                 skipped.append({"conversation_id": cid, "reason": "below_min_new_messages", "new_messages": len(new_msgs), "required": min_msgs})
                 continue
 
@@ -394,20 +422,29 @@ def find_distill_candidates(
                     skipped.append({"conversation_id": cid, "reason": "recent_direct_write_mute"})
                     continue
 
+        # Bound the batch before formatting so the prompt, audit log, fallback
+        # source timestamp and saved cursor all describe the same messages.
+        messages, next_offset = _take_messages(
+            new_msgs, int(distill_cfg.get("max_chars_per_run", 12000)), int(cstate.get("partial_chars", 0))
+        )
         ready.append(
             {
                 "conversation_id": cid,
                 "project_key": rec["project_key"],
-                "max_step": max(m["step_index"] for m in new_msgs),
-                "messages": new_msgs,
+                "max_step": last_step if next_offset else messages[-1]["step_index"],
+                "partial_chars": next_offset,
+                "has_more": bool(next_offset) or len(messages) < len(new_msgs),
+                "messages": messages,
             }
         )
 
     return ready, skipped
 
 
-def has_ready_distill_work(data_dir: Path, cfg: Dict[str, Any], *, now: Optional[datetime] = None) -> bool:
-    """Fast (< 5ms) check used by Stop hook to decide whether to spawn detached bg worker."""
+def has_ready_distill_work(
+    data_dir: Path, cfg: Dict[str, Any], *, conversation_id: Optional[str] = None, now: Optional[datetime] = None
+) -> bool:
+    """Check the Stop hook's scheduling gates without calling the model."""
     dist_cfg = cfg["distill"]
     if not dist_cfg.get("enabled"):
         return False
@@ -416,7 +453,7 @@ def has_ready_distill_work(data_dir: Path, cfg: Dict[str, Any], *, now: Optional
         return False
     if _is_lock_held(data_dir, float(dist_cfg.get("lock_ttl_seconds", 600)), now=now):
         return False
-    ready, _ = find_distill_candidates(data_dir, dist_cfg, force=False, now=now)
+    ready, _ = find_distill_candidates(data_dir, dist_cfg, conversation_id=conversation_id, now=now)
     return bool(ready)
 
 
@@ -424,7 +461,6 @@ def _format_batch_prompt(
     batch: Dict[str, Any],
     global_index: str,
     project_index: str,
-    max_chars: int,
     max_items: int,
 ) -> str:
     sections: List[str] = [
@@ -437,15 +473,7 @@ def _format_batch_prompt(
     if project_index:
         sections.append(f"## Existing Project MEMORY.md Index (do NOT duplicate)\n{project_index[:3000]}")
 
-    msg_blocks: List[str] = []
-    used = 0
-    for msg in batch["messages"]:
-        block = f"[{msg['role']} @ {msg['timestamp']}]\n{msg['content']}"
-        if used + len(block) > max_chars and msg_blocks:
-            break
-        msg_blocks.append(block)
-        used += len(block) + 2
-
+    msg_blocks = [_message_header(msg) + msg["content"] for msg in batch["messages"]]
     sections.append("## New Conversation Messages to Inspect\n" + "\n\n".join(msg_blocks))
     return "\n\n".join(sections)
 
@@ -518,7 +546,6 @@ def run_distill(
                 "saved": [],
             }
 
-        max_chars = int(dist_cfg.get("max_chars_per_run", 12000))
         max_items = int(dist_cfg.get("max_items_per_run", 5))
         global_idx, _ = service.store.read_capped_index(SCOPE_GLOBAL)
 
@@ -537,11 +564,12 @@ def run_distill(
             proj_scope = f"project:{pkey}" if pkey else None
             proj_idx = service.store.read_capped_index(proj_scope)[0] if proj_scope else ""
 
-            user_prompt = _format_batch_prompt(batch, global_idx, proj_idx, max_chars, max_items)
+            user_prompt = _format_batch_prompt(batch, global_idx, proj_idx, max_items)
             parsed = client.complete_json(DISTILL_SYSTEM_PROMPT, user_prompt)
             raw_items = parsed.get("memories", [])[:max_items]
 
             conv_saved_ids: List[str] = []
+            rejected_before = len(all_rejected)
             for item in raw_items:
                 if not isinstance(item, dict):
                     continue
@@ -614,6 +642,8 @@ def run_distill(
             if not dry_run:
                 cstate = conv_states.setdefault(cid, {})
                 cstate["last_distilled_step"] = batch["max_step"]
+                cstate["partial_chars"] = batch["partial_chars"]
+                cstate["has_more"] = batch["has_more"]
                 cstate["last_distilled_at"] = iso_utc(current)
                 atomic_write_text(state_path, json.dumps(state, ensure_ascii=False, indent=2) + "\n")
                 _append_audit_log(
@@ -625,7 +655,7 @@ def run_distill(
                         "model": client.model,
                         "messages_inspected": len(batch["messages"]),
                         "saved_ids": conv_saved_ids,
-                        "rejected_count": len(all_rejected),
+                        "rejected_count": len(all_rejected) - rejected_before,
                     },
                 )
 

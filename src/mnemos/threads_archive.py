@@ -7,14 +7,15 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from .markdown_store import atomic_write_text, iso_utc
+from .markdown_store import atomic_write_text, file_lock, iso_utc
 from .sanitize import extract_user_text
 
 _SAFE_ID_RE = re.compile(r"[^A-Za-z0-9_.-]+")
 _HEADER_RE = re.compile(r"^###\s+(User|Assistant)\s+\(([^)]+)\)\s+\[step\s+(\d+)\]")
 
 
-def _safe_conv_filename(conversation_id: str) -> str:
+def thread_filename(conversation_id: str) -> str:
+    """Use the same filename when recording a thread and scheduling its distillation."""
     cleaned = _SAFE_ID_RE.sub("_", conversation_id.strip()).strip("._") or "session"
     return f"{cleaned[:96]}.md"
 
@@ -36,8 +37,7 @@ def _parse_thread_header(text: str) -> tuple[Dict[str, str], str]:
 
 def _render_thread_file(meta: Dict[str, Any], body: str) -> str:
     lines = ["---"]
-    for key in ("conversation_id", "project_key", "created_at", "updated_at", "last_step_index", "message_count"):
-        val = meta.get(key)
+    for key, val in meta.items():
         if val is None:
             lines.append(f"{key}: null")
         elif isinstance(val, int):
@@ -50,6 +50,37 @@ def _render_thread_file(meta: Dict[str, Any], body: str) -> str:
         lines.append(body.strip())
         lines.append("")
     return "\n".join(lines)
+
+
+def archive_codex_message(
+    data_dir: Path, conversation_id: str, project_key: Optional[str], turn_id: str, role: str, text: str
+) -> bool:
+    """Return true only when this event appended a new message to the archive."""
+    path = data_dir / "threads" / thread_filename(conversation_id)
+    with file_lock(data_dir / ".codex_threads.lock"):
+        meta, body = _parse_thread_header(path.read_text(encoding="utf-8")) if path.exists() else ({}, "")
+        same_turn = meta.get("last_turn_id") == turn_id
+        # Ignore duplicate events and orphan replies (e.g. archiving enabled mid-turn).
+        if role == "User" and same_turn:
+            return False
+        if role == "Assistant" and (not same_turn or meta.get("last_role") != "User"):
+            return False
+
+        now = iso_utc()
+        step = int(meta.get("message_count", "0"))
+        block = f"### {role} ({now}) [step {step}]\n\n{text}"
+        header = {
+            "conversation_id": conversation_id,
+            "project_key": project_key,
+            "created_at": meta.get("created_at", now),
+            "updated_at": now,
+            "last_step_index": step,
+            "message_count": step + 1,
+            "last_turn_id": turn_id,
+            "last_role": role,
+        }
+        atomic_write_text(path, _render_thread_file(header, f"{body.rstrip()}\n\n{block}"))
+        return True
 
 
 def archive_transcript_incremental(
@@ -65,7 +96,7 @@ def archive_transcript_incremental(
 
     threads_dir = data_dir / "threads"
     threads_dir.mkdir(parents=True, exist_ok=True)
-    out_path = threads_dir / _safe_conv_filename(conversation_id)
+    out_path = threads_dir / thread_filename(conversation_id)
 
     prev_meta: Dict[str, str] = {}
     prev_body = ""
@@ -180,7 +211,7 @@ def grep_threads(
     ctx_n = max(0, min(5, int(context_lines)))
 
     for path in files:
-        if conversation_id and path.name != _safe_conv_filename(conversation_id):
+        if conversation_id and path.name != thread_filename(conversation_id):
             continue
         try:
             raw = path.read_text(encoding="utf-8", errors="replace")
@@ -291,6 +322,7 @@ def list_recent_threads(
     *,
     since_ts: Optional[float] = None,
     project_key: Optional[str] = None,
+    offset: int = 0,
     max_threads: int = 8,
     max_chars_per_thread: int = 4000,
 ) -> Dict[str, Any]:
@@ -299,7 +331,8 @@ def list_recent_threads(
     if not threads_dir.is_dir():
         return {"threads": [], "total_available": 0}
 
-    files = sorted(threads_dir.glob("*.md"), key=lambda p: p.stat().st_mtime, reverse=True)
+    # Break timestamp ties consistently when a Dream review spans multiple pages.
+    files = sorted(threads_dir.glob("*.md"), key=lambda p: (p.stat().st_mtime, p.name), reverse=True)
     out: List[Dict[str, Any]] = []
     matched_total = 0
 
@@ -316,7 +349,7 @@ def list_recent_threads(
         if project_key and rec["project_key"] != project_key:
             continue
         matched_total += 1
-        if len(out) >= max_threads:
+        if matched_total <= offset or len(out) >= max_threads:
             continue
 
         # Build bounded transcript excerpt keeping most recent messages within char cap

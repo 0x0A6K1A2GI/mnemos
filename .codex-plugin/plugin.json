@@ -1,0 +1,20 @@
+{
+  "name": "mnemos",
+  "version": "0.2.0",
+  "description": "Remember user preferences and project decisions in local Markdown with full-text and optional vector search.",
+  "author": { "name": "0x0A6K1A2GI" },
+  "license": "MIT",
+  "skills": "./skills/",
+  "hooks": "./codex/hooks.json",
+  "mcpServers": "./codex/mcp.json",
+  "interface": {
+    "displayName": "Mnemos Memory",
+    "shortDescription": "Recall local memories across coding sessions",
+    "category": "Developer Tools",
+    "logo": "./assets/logo.svg",
+    "defaultPrompt": [
+      "What does Mnemos remember about this project?",
+      "Preview duplicates and expired Mnemos memories."
+    ]
+  }
+}

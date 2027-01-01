@@ -29,8 +29,8 @@ Guide the user to configure optional vector semantic search or custom storage pa
    - Run `memory_admin(action="rebuild_embeddings")` to atomically backfill and validate vectors for all active memories.
    - Run a quick `memory_search` sanity check and confirm whether `mode` reports `"hybrid"` (FTS5 + vector) or `"fts_only"` (fallback).
 5. If `memory_dir` was changed (e.g., to an Obsidian Vault folder), run `memory_admin(action="rebuild_index")` so SQLite indexes all Markdown files in the new root.
-6. **Optional: Batch Async Distillation (cheap external LLM)**:
-   - Supports `openai` (including DeepSeek, OpenRouter, SiliconFlow, Volcano, DashScope, or any `/v1/chat/completions` compatible endpoint), `gemini` (`gemini-2.5-flash-lite` / Flash), and `ollama`.
-   - Always configure `distill.api_key_env` as an environment variable NAME (never store raw secrets in `config.json`).
-   - Recommended rollout: set `distill.provider`, `distill.model`, `distill.base_url`, and `distill.api_key_env` with `distill.enabled: false` first, run `memory_distill(dry_run=true, force=true)` to verify selectivity (most ordinary coding chats should yield `[]`), and only flip `distill.enabled: true` once satisfied.
-   - Adjust `retrieval.min_vector_cosine` (default `0.38`) if vector recall feels too noisy or too strict for the chosen embedding model.
+6. In Codex, only enable conversation archiving on explicit request. Use `memory_admin(action="configure", config={"codex":{"archive_threads":true}})` to store future prompts and replies locally. Set it to `false` to stop capture. Existing files remain searchable.
+7. For optional background distillation, configure `distill.provider` (`openai` or compatible, `gemini`, or `ollama`), `distill.model`, `distill.base_url` and the environment variable name in `distill.api_key_env`. Enable `distill.enabled` only on request. Codex needs archiving and automatic distillation enabled separately.
+   - For a local audit, use `memory_distill(show_log=true)`. Explain that even a dry run can send archived text and memory indexes to the selected provider and incur charges.
+   - If the user requests a preview, limit it to the requested `conversation_id` unless they explicitly request all eligible threads. Use `dry_run=true` to leave notes and progress unchanged.
+8. Adjust `retrieval.min_vector_cosine` (default `0.38`) if vector recall is too noisy or too strict.

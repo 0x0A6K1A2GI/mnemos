@@ -293,7 +293,9 @@ class MnemosService:
         limit: int = 20,
         context_lines: int = 1,
     ) -> Dict[str, Any]:
-        pkey = derive_project_key(workspace_path) if (project_only and workspace_path) else None
+        pkey = derive_project_key(workspace_path) if project_only else None
+        if project_only and not pkey:
+            raise ValueError("Project-only thread search requires workspace_path.")
         return grep_threads(
             self.data_dir,
             pattern,
@@ -327,10 +329,13 @@ class MnemosService:
         project_only: bool = False,
         after_last_dream: bool = False,
         since_hours: Optional[float] = None,
+        offset: int = 0,
         max_threads: int = 8,
         max_chars_per_thread: int = 4000,
     ) -> Dict[str, Any]:
-        pkey = derive_project_key(workspace_path) if (project_only and workspace_path) else None
+        pkey = derive_project_key(workspace_path) if project_only else None
+        if project_only and not pkey:
+            raise ValueError("Project-only thread review requires workspace_path.")
         since_ts: Optional[float] = None
         if after_last_dream:
             lock_path = self.data_dir / ".dream-lock"
@@ -351,6 +356,7 @@ class MnemosService:
             self.data_dir,
             since_ts=since_ts,
             project_key=pkey,
+            offset=max(0, offset),
             max_threads=max(1, min(20, int(max_threads))),
             max_chars_per_thread=max(500, min(16000, int(max_chars_per_thread))),
         )
@@ -471,6 +477,7 @@ class MnemosService:
                 "indexes": indexes,
                 "archive_count": len(self.store.list_archive(limit=500)),
                 "archived_threads_count": thread_count,
+                "codex_archive_threads": self.cfg["codex"]["archive_threads"],
                 "retrieval": self.cfg["retrieval"],
                 "vector_status": self.index.vector_status(self.embeddings),
                 "distill_status": {
