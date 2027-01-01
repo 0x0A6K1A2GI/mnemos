@@ -33,6 +33,10 @@ Only save durable facts that cannot be trivially derived from the current reposi
 ## 4. Scope and Time Discipline
 
 - Use `scope="global"` for user preferences, identity, and cross-project habits; use `scope="project"` (passing `workspace_path`) for repository-specific facts. Never mix project-only facts into `global`.
+- **Two-tier startup vs. on-demand discipline**:
+  - **L1 core (`importance >= 0.7` or `pinned=true`)**: Reserved for high-priority identity, global conventions, or active project-wide constraints that belong in every `SessionStart` `MEMORY.md` index.
+  - **L2 on-demand (`importance < 0.7`, default `0.5`)**: Use for module-, tool-, or subtask-specific preferences (e.g., styling a specific component or terminal theme). L2 entries stay invisible at `SessionStart` (zero noise in unrelated sessions) and surface automatically via `PreInvocation` / `memory_search` when relevant.
+- Always pass a concise `summary` (20–60 chars) separate from `content` so `MEMORY.md` stays compact.
 - Anchor dates to the **original message timestamp** and write **absolute dates** (e.g., `2027-01-05`) instead of relative words like "yesterday" or "next Friday".
 - Never confuse a planned commitment with a completed action.
 - Set `durability="temporary"` (with optional `expires_at`) for short-lived tasks or deadlines; use `durability="permanent"` for stable long-term facts.

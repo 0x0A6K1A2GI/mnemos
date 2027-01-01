@@ -369,6 +369,7 @@ def atomic_merge(
     durability: str = "permanent",
     expires_at: Optional[str] = None,
     importance: Optional[float] = None,
+    pinned: Optional[bool] = None,
     tags: Optional[List[str]] = None,
     embedding_client: Optional[EmbeddingClient] = None,
 ) -> Dict[str, Any]:
@@ -404,6 +405,7 @@ def atomic_merge(
         if importance is not None
         else max(r.importance for r in sources)
     )
+    merged_pinned = bool(pinned) if pinned is not None else any(r.pinned for r in sources)
     if tags is None:
         merged_tags = list(dict.fromkeys(t for r in sources for t in r.tags))
     else:
@@ -433,6 +435,7 @@ def atomic_merge(
             durability=durability,
             expires_at=expires_at,
             importance=merged_importance,
+            pinned=merged_pinned,
             tags=merged_tags,
             source="dream",
             source_timestamp=max((r.source_timestamp or r.created_at) for r in sources),

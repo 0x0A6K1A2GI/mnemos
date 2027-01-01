@@ -5,7 +5,7 @@ Mnemos gives Antigravity and Codex persistent memory backed by local Markdown fi
 ## Highlights
 
 - Mnemos stores each note as **Markdown with YAML frontmatter** under the host's `memories/` directory. Set `MNEMOS_MEMORY_DIR` to use a custom folder, such as an Obsidian vault.
-- **200-line / 25 KB `MEMORY.md` index cap**: Startup context stays fast and bounded per scope (`global` + git-worktree-aware `project:<key>`).
+- **Two-tier startup vs. on-demand recall (`MEMORY.md` cap)**: Only L1 core memories (`pinned: true` or `importance >= 0.7`, configurable via `index_limits.startup_min_importance`) appear in `SessionStart` `MEMORY.md` (with summaries clamped to `index_limits.max_summary_chars`, default `72`, under the 200-line / 25 KB cap). Lower-importance module/topic notes stay L2 on-demand so unrelated sessions stay noise-free while remaining searchable via automatic prompt recall and `memory_search`.
 - **Hybrid retrieval** combines SQLite FTS5 (`trigram` for CJK and code, `unicode61` for words) with optional vector search via RRF. Set `retrieval.min_vector_cosine` to adjust the similarity threshold (default `0.38`).
 - **Conversation archive and exact search**. Antigravity extracts messages from its transcript. Codex can capture prompts and replies using hooks when you enable archiving.
 - **Optional background distillation** extracts durable facts from the active conversation using a separately configured model.

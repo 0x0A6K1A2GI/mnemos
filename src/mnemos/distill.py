@@ -65,19 +65,20 @@ Your job is to inspect a batch of cleaned conversation messages and decide if AN
 {
   "memories": [
     {
-      "title": "Concise index title (<= 60 chars)",
-      "summary": "One-line summary for MEMORY.md (<= 120 chars)",
+      "title": "Concise title (<= 40 chars)",
+      "summary": "Concise one-line pointer (20-60 chars, NOT a copy of content)",
       "content": "Clear, self-contained durable fact with absolute dates if time-related.",
       "type": "user | feedback | project | reference",
       "scope": "global | project",
       "durability": "permanent | temporary",
       "expires_at": null,
-      "importance": 0.6,
+      "importance": 0.55,
       "tags": ["tag1", "tag2"],
       "source_timestamp": "ISO timestamp of originating message"
     }
   ]
 }
+Use importance >= 0.7 ONLY for high-priority cross-session core rules/identity that belong in every SessionStart; use 0.4-0.65 for module-specific or topic-specific notes so they stay on-demand without adding startup noise.
 If nothing meets the high bar, return exactly: {"memories": []}"""
 
 

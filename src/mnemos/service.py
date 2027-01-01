@@ -43,6 +43,8 @@ class MnemosService:
             max_index_lines=int(self.cfg["index_limits"]["max_lines"]),
             max_index_bytes=int(self.cfg["index_limits"]["max_bytes"]),
             temporary_ttl_days=int(self.cfg["retention"]["temporary_ttl_days"]),
+            startup_min_importance=float(self.cfg["index_limits"]["startup_min_importance"]),
+            max_summary_chars=int(self.cfg["index_limits"]["max_summary_chars"]),
         )
         self.index = IndexDB(self.data_dir / "index.sqlite")
         self.embeddings = EmbeddingClient(self.cfg["embedding"])
@@ -56,6 +58,8 @@ class MnemosService:
             max_index_lines=int(self.cfg["index_limits"]["max_lines"]),
             max_index_bytes=int(self.cfg["index_limits"]["max_bytes"]),
             temporary_ttl_days=int(self.cfg["retention"]["temporary_ttl_days"]),
+            startup_min_importance=float(self.cfg["index_limits"]["startup_min_importance"]),
+            max_summary_chars=int(self.cfg["index_limits"]["max_summary_chars"]),
         )
         self.embeddings = EmbeddingClient(self.cfg["embedding"])
 
@@ -71,6 +75,7 @@ class MnemosService:
         durability: str = "permanent",
         expires_at: Optional[str] = None,
         importance: float = 0.5,
+        pinned: bool = False,
         tags: Optional[List[str]] = None,
         source: str = "manual",
         source_conversation: Optional[str] = None,
@@ -104,6 +109,7 @@ class MnemosService:
             durability=durability,
             expires_at=expires_at,
             importance=importance,
+            pinned=pinned,
             tags=tags,
             source=source,
             source_conversation=source_conversation,
@@ -126,6 +132,7 @@ class MnemosService:
             record_direct_memory_write(self.data_dir, conversation_id=source_conversation)
         result: Dict[str, Any] = {
             "duplicate": False,
+            "tier": "startup_index" if self.store.is_startup_indexed(record) else "on_demand",
             "memory": record.to_public_dict(),
             "index_status": idx_status.to_dict(),
         }
@@ -155,6 +162,7 @@ class MnemosService:
         expires_at: Optional[str] = None,
         clear_expires_at: bool = False,
         importance: Optional[float] = None,
+        pinned: Optional[bool] = None,
         tags: Optional[List[str]] = None,
         source_timestamp: Optional[str] = None,
     ) -> Dict[str, Any]:
@@ -173,6 +181,7 @@ class MnemosService:
             expires_at=expires_at,
             clear_expires_at=clear_expires_at,
             importance=importance,
+            pinned=pinned,
             tags=tags,
             source_timestamp=source_timestamp,
         )
@@ -191,6 +200,7 @@ class MnemosService:
         self.index.upsert_memory(record, vector_blob=vec_blob, model_key=model_key)
         record_direct_memory_write(self.data_dir, conversation_id=record.source_conversation)
         out: Dict[str, Any] = {
+            "tier": "startup_index" if self.store.is_startup_indexed(record) else "on_demand",
             "memory": record.to_public_dict(),
             "index_status": idx_status.to_dict(),
         }
@@ -409,6 +419,7 @@ class MnemosService:
         durability: str = "permanent",
         expires_at: Optional[str] = None,
         importance: Optional[float] = None,
+        pinned: Optional[bool] = None,
         tags: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         return atomic_merge(
@@ -422,6 +433,7 @@ class MnemosService:
             durability=durability,
             expires_at=expires_at,
             importance=importance,
+            pinned=pinned,
             tags=tags,
             embedding_client=self.embeddings,
         )
@@ -495,6 +507,9 @@ class MnemosService:
                 raise ValueError("config_patch object is required for action='configure'.")
             updated = save_config(self.data_dir, config_patch)
             self.reload()
+            if "index_limits" in config_patch:
+                for sc in self.store.list_scopes():
+                    self.store.rebuild_scope_index(sc)
             return {
                 "config": updated,
                 "memory_root": str(self.memory_root),

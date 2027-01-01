@@ -31,6 +31,13 @@ class TestHooksSubprocess(unittest.TestCase):
             scope="global",
             importance=0.9,
         )
+        svc.save_memory(
+            title="Ghostty 终端光晕",
+            content="Theme Tool 的 Ghostty 光晕要轻薄透底，不要浓稠成喷漆色块。",
+            mem_type="feedback",
+            scope="global",
+            importance=0.5,
+        )
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -61,6 +68,8 @@ class TestHooksSubprocess(unittest.TestCase):
         self.assertEqual(set(out.keys()), {"injectSteps"})
         msg = out["injectSteps"][0]["systemMessage"]["systemMessage"]
         self.assertIn("Python 包管理工具", msg)
+        self.assertNotIn("Ghostty 终端光晕", msg)
+        self.assertIn("Plus 1 on-demand memories", msg)
         self.assertIn("<mnemos_startup_memory>", msg)
 
     def test_pre_invocation_cadence_and_deduplication(self) -> None:

@@ -43,13 +43,15 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "memory_save",
         "description": (
-            "Save a new durable memory as Markdown and update MEMORY.md + search index. "
-            "Only save facts that cannot be trivially derived from code/git and contain no secrets."
+            "Save a new durable memory as Markdown and update search index. "
+            "Only L1 core memories (pinned=true or importance>=0.7) appear in startup MEMORY.md; "
+            "lower-importance module/topic notes (default 0.5) stay L2 on-demand to avoid startup noise. "
+            "Keep summary concise (<=60 chars). Never save secrets or code-derivable facts."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "title": {"type": "string", "description": "Concise title for MEMORY.md index."},
+                "title": {"type": "string", "description": "Concise title."},
                 "content": {"type": "string", "description": "Detailed memory content with absolute dates."},
                 "type": {
                     "type": "string",
@@ -62,10 +64,21 @@ TOOLS: List[Dict[str, Any]] = [
                     "description": "'global', 'project' (requires workspace_path), or explicit 'project:<key>'.",
                 },
                 "workspace_path": {"type": "string", "description": "Required when scope='project'."},
-                "summary": {"type": "string", "description": "Optional one-line summary for MEMORY.md."},
+                "summary": {"type": "string", "description": "Concise one-line pointer (20-60 chars) for MEMORY.md."},
                 "durability": {"type": "string", "enum": ["permanent", "temporary"], "default": "permanent"},
                 "expires_at": {"type": "string", "description": "Optional ISO 8601 expiry for temporary memories."},
-                "importance": {"type": "number", "minimum": 0.0, "maximum": 1.0, "default": 0.5},
+                "importance": {
+                    "type": "number",
+                    "minimum": 0.0,
+                    "maximum": 1.0,
+                    "default": 0.5,
+                    "description": "0.7+ enters startup MEMORY.md (L1 core); <0.7 stays L2 on-demand recall only.",
+                },
+                "pinned": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Force-include in startup MEMORY.md regardless of importance.",
+                },
                 "tags": {"type": "array", "items": {"type": "string"}},
                 "source_conversation": {"type": "string"},
                 "source_timestamp": {"type": "string", "description": "ISO 8601 timestamp of the originating message."},
@@ -88,6 +101,7 @@ TOOLS: List[Dict[str, Any]] = [
                 "expires_at": {"type": "string"},
                 "clear_expires_at": {"type": "boolean", "default": False},
                 "importance": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+                "pinned": {"type": "boolean"},
                 "tags": {"type": "array", "items": {"type": "string"}},
                 "source_timestamp": {"type": "string"},
             },
@@ -223,6 +237,7 @@ TOOLS: List[Dict[str, Any]] = [
                 "durability": {"type": "string", "enum": ["permanent", "temporary"], "default": "permanent"},
                 "expires_at": {"type": "string"},
                 "importance": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+                "pinned": {"type": "boolean"},
                 "tags": {"type": "array", "items": {"type": "string"}},
             },
             "required": ["source_ids", "title", "content", "type"],
@@ -289,6 +304,7 @@ class MnemosMcpServer:
                 durability=str(args.get("durability", "permanent")),
                 expires_at=args.get("expires_at"),
                 importance=float(args.get("importance", 0.5)),
+                pinned=bool(args.get("pinned", False)),
                 tags=args.get("tags"),
                 source_conversation=args.get("source_conversation"),
                 source_timestamp=args.get("source_timestamp"),
@@ -304,6 +320,7 @@ class MnemosMcpServer:
                 expires_at=args.get("expires_at"),
                 clear_expires_at=bool(args.get("clear_expires_at", False)),
                 importance=args.get("importance"),
+                pinned=args.get("pinned"),
                 tags=args.get("tags"),
                 source_timestamp=args.get("source_timestamp"),
             )
@@ -372,6 +389,7 @@ class MnemosMcpServer:
                 durability=str(args.get("durability", "permanent")),
                 expires_at=args.get("expires_at"),
                 importance=args.get("importance"),
+                pinned=args.get("pinned"),
                 tags=args.get("tags"),
             )
         if name == "memory_archive_manage":

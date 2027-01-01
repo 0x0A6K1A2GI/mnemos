@@ -32,6 +32,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "index_limits": {
         "max_lines": 200,
         "max_bytes": 25600,
+        "startup_min_importance": 0.7,
+        "max_summary_chars": 72,
     },
     "retention": {
         "temporary_ttl_days": 30,
@@ -125,6 +127,8 @@ def validate_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
     lim = merged["index_limits"]
     lim["max_lines"] = max(20, min(1000, int(lim.get("max_lines", 200))))
     lim["max_bytes"] = max(2048, min(200000, int(lim.get("max_bytes", 25600))))
+    lim["startup_min_importance"] = max(0.0, min(1.0, float(lim.get("startup_min_importance", 0.7))))
+    lim["max_summary_chars"] = max(24, min(240, int(lim.get("max_summary_chars", 72))))
 
     reten = merged["retention"]
     reten["temporary_ttl_days"] = max(1, min(3650, int(reten.get("temporary_ttl_days", 30))))

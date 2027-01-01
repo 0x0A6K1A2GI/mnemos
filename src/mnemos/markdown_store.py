@@ -76,6 +76,16 @@ def content_fingerprint(text: str) -> str:
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
+def compact_summary(text: str, max_chars: int = 72) -> str:
+    """Normalize whitespace and clamp a MEMORY.md summary to a concise single-line pointer."""
+    cleaned = re.sub(r"\s+", " ", (text or "").strip())
+    if len(cleaned) <= max_chars:
+        return cleaned
+    if max_chars <= 1:
+        return cleaned[:max_chars]
+    return cleaned[: max_chars - 1].rstrip(" ,;，；、。") + "…"
+
+
 @dataclass
 class MemoryRecord:
     id: str
@@ -87,6 +97,7 @@ class MemoryRecord:
     durability: str = "permanent"
     expires_at: Optional[str] = None
     importance: float = 0.5
+    pinned: bool = False
     tags: List[str] = field(default_factory=list)
     source: str = "manual"
     source_conversation: Optional[str] = None
@@ -111,6 +122,7 @@ class MemoryRecord:
             "durability": self.durability,
             "expires_at": self.expires_at,
             "importance": round(float(self.importance), 3),
+            "pinned": bool(self.pinned),
             "tags": list(self.tags),
             "source": self.source,
             "source_conversation": self.source_conversation,
@@ -150,6 +162,8 @@ class IndexStatus:
     near_limit: bool
     over_limit: bool
     entry_count: int
+    on_demand_count: int = 0
+    total_count: int = 0
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -162,6 +176,8 @@ class IndexStatus:
             "near_limit": self.near_limit,
             "over_limit": self.over_limit,
             "entry_count": self.entry_count,
+            "on_demand_count": self.on_demand_count,
+            "total_count": self.total_count,
         }
 
 
@@ -289,7 +305,13 @@ def parse_markdown(text: str, path: Path, fallback_scope: str = SCOPE_GLOBAL) ->
     summary = str(fm.get("summary") or "").strip()
     if not summary:
         first_line = next((ln.strip().lstrip("#- ") for ln in body.splitlines() if ln.strip()), title)
-        summary = first_line[:140]
+        summary = compact_summary(first_line, 72)
+
+    raw_pinned = fm.get("pinned", False)
+    if isinstance(raw_pinned, bool):
+        pinned = raw_pinned
+    else:
+        pinned = str(raw_pinned).strip().lower() in {"true", "1", "yes"}
 
     raw_tags = fm.get("tags")
     if isinstance(raw_tags, list):
@@ -323,6 +345,7 @@ def parse_markdown(text: str, path: Path, fallback_scope: str = SCOPE_GLOBAL) ->
         durability=durability,
         expires_at=str(fm["expires_at"]) if fm.get("expires_at") else None,
         importance=importance,
+        pinned=pinned,
         tags=tags,
         source=source,
         source_conversation=str(fm["source_conversation"]) if fm.get("source_conversation") else None,
@@ -379,6 +402,8 @@ class MarkdownStore:
         max_index_lines: int = 200,
         max_index_bytes: int = 25600,
         temporary_ttl_days: int = 30,
+        startup_min_importance: float = 0.7,
+        max_summary_chars: int = 72,
     ) -> None:
         self.data_dir = data_dir
         self.memory_root = memory_root
@@ -386,9 +411,15 @@ class MarkdownStore:
         self.max_index_lines = max_index_lines
         self.max_index_bytes = max_index_bytes
         self.temporary_ttl_days = temporary_ttl_days
+        self.startup_min_importance = max(0.0, min(1.0, float(startup_min_importance)))
+        self.max_summary_chars = max(24, min(240, int(max_summary_chars)))
         self._lock_file = data_dir / ".store.lock"
         self.memory_root.mkdir(parents=True, exist_ok=True)
         self.archive_root.mkdir(parents=True, exist_ok=True)
+
+    def is_startup_indexed(self, record: MemoryRecord) -> bool:
+        """Return True if record belongs in L1 startup MEMORY.md (vs L2 on-demand recall)."""
+        return bool(record.pinned or float(record.importance) >= self.startup_min_importance)
 
     def _infer_scope_from_dir(self, directory: Path) -> str:
         rel = directory.resolve().relative_to(self.memory_root.resolve())
@@ -434,7 +465,7 @@ class MarkdownStore:
                 records.append(rec)
             except OSError:
                 continue
-        records.sort(key=lambda r: (r.importance, r.modified), reverse=True)
+        records.sort(key=lambda r: (r.pinned, r.importance, r.modified), reverse=True)
         return records
 
     def find_by_id(self, memory_id: str) -> Optional[MemoryRecord]:
@@ -483,6 +514,7 @@ class MarkdownStore:
         durability: str = "permanent",
         expires_at: Optional[str] = None,
         importance: float = 0.5,
+        pinned: bool = False,
         tags: Optional[List[str]] = None,
         source: str = "manual",
         source_conversation: Optional[str] = None,
@@ -505,8 +537,8 @@ class MarkdownStore:
         clean_summary = (summary or "").strip()
         if not clean_summary:
             first_line = next((ln.strip().lstrip("#- ") for ln in content.splitlines() if ln.strip()), title)
-            clean_summary = first_line[:140]
-        clean_summary = re.sub(r"\s+", " ", clean_summary)
+            clean_summary = first_line
+        clean_summary = compact_summary(clean_summary, self.max_summary_chars)
 
         rec_id = mem_id or generate_memory_id()
         with file_lock(self._lock_file):
@@ -522,6 +554,7 @@ class MarkdownStore:
                 durability=durability,
                 expires_at=expires_at,
                 importance=max(0.0, min(1.0, float(importance))),
+                pinned=bool(pinned),
                 tags=[t.strip() for t in (tags or []) if t and t.strip()],
                 source=source,
                 source_conversation=source_conversation,
@@ -547,6 +580,7 @@ class MarkdownStore:
         expires_at: Optional[str] = None,
         clear_expires_at: bool = False,
         importance: Optional[float] = None,
+        pinned: Optional[bool] = None,
         tags: Optional[List[str]] = None,
         source_timestamp: Optional[str] = None,
     ) -> Tuple[MemoryRecord, IndexStatus]:
@@ -559,10 +593,10 @@ class MarkdownStore:
             if content is not None and content.strip():
                 record.content = content.strip()
             if summary is not None and summary.strip():
-                record.summary = re.sub(r"\s+", " ", summary.strip())
+                record.summary = compact_summary(summary, self.max_summary_chars)
             elif content is not None and not summary:
                 first_line = next((ln.strip().lstrip("#- ") for ln in record.content.splitlines() if ln.strip()), record.title)
-                record.summary = re.sub(r"\s+", " ", first_line[:140])
+                record.summary = compact_summary(first_line, self.max_summary_chars)
             if mem_type is not None:
                 if mem_type not in VALID_TYPES:
                     raise ValueError(f"Invalid type {mem_type!r}")
@@ -577,6 +611,8 @@ class MarkdownStore:
                 record.expires_at = expires_at
             if importance is not None:
                 record.importance = max(0.0, min(1.0, float(importance)))
+            if pinned is not None:
+                record.pinned = bool(pinned)
             if tags is not None:
                 record.tags = [t.strip() for t in tags if t and t.strip()]
             if source_timestamp is not None:
@@ -703,16 +739,23 @@ class MarkdownStore:
         return removed
 
     def rebuild_scope_index(self, scope: str) -> IndexStatus:
-        """Rebuild <scope_dir>/MEMORY.md one-line pointer index and measure cap watermarks."""
+        """Rebuild <scope_dir>/MEMORY.md with L1 startup entries only (pinned or importance >= threshold)."""
         scope_dir = scope_to_dir(self.memory_root, scope)
         records = self.list_memories(scope)
+        l1_records = [r for r in records if self.is_startup_indexed(r)]
+        on_demand_count = len(records) - len(l1_records)
+
         header = f"# Mnemos Memory Index ({scope})"
         lines = [header, ""]
-        for rec in records:
+        for rec in l1_records:
             fname = rec.file_path.name if rec.file_path else f"{rec.id}.md"
             safe_title = rec.title.replace("[", "(").replace("]", ")")
-            safe_summary = rec.summary.replace("\n", " ").strip()
-            lines.append(f"- [{safe_title}]({fname}) — {rec.type} | {safe_summary}")
+            safe_summary = compact_summary(rec.summary, self.max_summary_chars)
+            pin_badge = " [pinned]" if rec.pinned else ""
+            lines.append(f"- [{safe_title}]({fname}) — {rec.type}{pin_badge} | {safe_summary}")
+        if l1_records and on_demand_count > 0:
+            lines.append("")
+            lines.append(f"_Plus {on_demand_count} on-demand memories available via memory_search._")
         text = "\n".join(lines).rstrip() + "\n"
         index_path = scope_dir / INDEX_FILENAME
         atomic_write_text(index_path, text)
@@ -733,7 +776,9 @@ class MarkdownStore:
             max_bytes=self.max_index_bytes,
             near_limit=near_limit,
             over_limit=over_limit,
-            entry_count=len(records),
+            entry_count=len(l1_records),
+            on_demand_count=on_demand_count,
+            total_count=len(records),
         )
 
     def get_index_status(self, scope: str) -> IndexStatus:
@@ -746,6 +791,8 @@ class MarkdownStore:
         line_count = len(lines)
         byte_count = len(text.encode("utf-8"))
         entry_count = sum(1 for ln in lines if ln.startswith("- ["))
+        total_count = len(self.iter_memory_files(scope))
+        on_demand_count = max(0, total_count - entry_count)
         over_limit = line_count > self.max_index_lines or byte_count > self.max_index_bytes
         near_limit = (
             not over_limit
@@ -761,6 +808,8 @@ class MarkdownStore:
             near_limit=near_limit,
             over_limit=over_limit,
             entry_count=entry_count,
+            on_demand_count=on_demand_count,
+            total_count=total_count,
         )
 
     def read_capped_index(self, scope: str) -> Tuple[str, bool]:

@@ -49,18 +49,47 @@ class TestMarkdownStore(unittest.TestCase):
         self.assertIn("ruff", updated.content)
         self.assertAlmostEqual(updated.importance, 0.95)
 
-        # Exceed max_index_lines=10
+        # Exceed max_index_lines=10 with L1 startup-indexed entries
         for i in range(12):
             _, st = self.store.create_memory(
                 scope=SCOPE_GLOBAL,
                 mem_type="project",
                 title=f"条目 {i}",
                 content=f"测试索引上限截断的第 {i} 条内容。",
+                importance=0.8,
             )
         self.assertTrue(st.over_limit)
         capped, truncated = self.store.read_capped_index(SCOPE_GLOBAL)
         self.assertTrue(truncated)
         self.assertLessEqual(len(capped.splitlines()), 10)
+
+    def test_l1_l2_startup_tiering_and_summary_compaction(self) -> None:
+        long_body = (
+            "2027-01-01 用户多次指出 Theme Tool 的 Ghostty 光晕过于浓稠，像喷漆。"
+            "偏好最初清晰的字形，轻微提亮、余光淡而透。要求增加扩散范围时应控制光量，避免把相邻字符之间填成连续的色块。"
+        )
+        # Default importance=0.5, pinned=False -> L2 on-demand only (0 startup noise!)
+        l2_rec, st1 = self.store.create_memory(
+            scope=SCOPE_GLOBAL,
+            mem_type="feedback",
+            title="Ghostty 光晕偏好",
+            content=long_body,
+        )
+        self.assertEqual(st1.entry_count, 0)
+        self.assertEqual(st1.on_demand_count, 1)
+        self.assertEqual(st1.total_count, 1)
+        self.assertLessEqual(len(l2_rec.summary), 72)
+        self.assertTrue(l2_rec.summary.endswith("…"))
+        idx_text, _ = self.store.read_capped_index(SCOPE_GLOBAL)
+        self.assertEqual(idx_text, "")
+
+        # Pinning promotes to L1 startup index immediately
+        _, st2 = self.store.update_memory(l2_rec.id, pinned=True)
+        self.assertEqual(st2.entry_count, 1)
+        self.assertEqual(st2.on_demand_count, 0)
+        idx_text2, _ = self.store.read_capped_index(SCOPE_GLOBAL)
+        self.assertIn("Ghostty 光晕偏好", idx_text2)
+        self.assertIn("[pinned]", idx_text2)
 
     def test_archive_and_restore_preserves_id_and_extends_expired_temp(self) -> None:
         past = iso_utc(utc_now() - timedelta(days=2))

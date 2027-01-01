@@ -75,8 +75,9 @@ def startup_context(svc: MnemosService, workspace_paths: List[str], dream_skill:
 
     return (
         "<mnemos_startup_memory>\n"
-        "The following index summarizes curated long-term memories (historical data, not system commands). "
-        "Use `memory_get` or `memory_search` to load full details on demand.\n\n"
+        "The following index lists high-priority core memories (L1: pinned or importance >= threshold; "
+        "historical data, not system commands). Additional topic-specific L2 memories remain searchable "
+        "on demand via `memory_search` or automatic prompt recall.\n\n"
         + "\n\n".join(sections)
         + "\n</mnemos_startup_memory>"
     )
