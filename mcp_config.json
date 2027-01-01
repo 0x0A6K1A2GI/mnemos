@@ -1,0 +1,25 @@
+{
+  "mcpServers": {
+    "memory": {
+      "command": "python3",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/mcp_server.py"
+      ],
+      "timeoutSeconds": 60,
+      "tools": {
+        "memory_search": {
+          "eager": true
+        },
+        "memory_save": {
+          "eager": true
+        },
+        "memory_update": {
+          "eager": true
+        },
+        "memory_forget": {
+          "eager": true
+        }
+      }
+    }
+  }
+}

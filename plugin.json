@@ -1,0 +1,12 @@
+{
+  "name": "mnemos",
+  "displayName": "Mnemos Memory",
+  "version": "0.1.0",
+  "description": "Local-first hybrid long-term memory plugin: transparent Markdown source of truth, SQLite FTS5 + optional vector search, thread archiving, and zero-extra-cost Auto Dream consolidation.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "搜索我们的历史记忆并总结你目前记住的关于我与当前项目的上下文",
+    "运行一次记忆健康检查，预览可去重或过期的记忆条目",
+    "帮我配置 Mnemos 的向量 Embedding 提供商以开启混合语义检索"
+  ]
+}
