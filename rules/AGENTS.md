@@ -23,6 +23,8 @@ Only save durable facts that cannot be trivially derived from the current reposi
 - **Explicit user requests**:
   - When the user says "remember ...", "keep in mind ...", or gives a lasting correction -> call `memory_save` (or `memory_update` if updating an existing entry) immediately, then briefly confirm what was saved.
   - When the user says "forget ..." or "that's no longer true" -> search first, then call `memory_forget` (moves to the 30-day archive) or `memory_update`.
+- **High-signal implicit learning (restraint required)**:
+  - Even without an explicit "remember" command, if the user corrects a recurring mistake, states a strong lasting workflow/toolchain preference, or finalizes a non-obvious project decision outside code/git, proactively save it with `memory_save` (skipping routine coding chatter). Direct writes automatically mute redundant background distillation for the same session.
 - **Recalling past context**:
   - `SessionStart` injects the concise `MEMORY.md` indexes and `PreInvocation` injects top hybrid matches automatically.
   - If you still need deeper context or exact terms/errors/quotes from past chats, call both `memory_search` and `memory_grep_threads` (unless the user restricted the source).

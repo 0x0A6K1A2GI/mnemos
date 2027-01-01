@@ -2,14 +2,22 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
 from .config import load_config, save_config
+from .distill import (
+    DistillLLMClient,
+    find_distill_candidates,
+    read_distill_log,
+    record_direct_memory_write,
+    run_distill,
+)
 from .embeddings import EmbeddingClient, EmbeddingError
 from .index_db import IndexDB
 from .maintenance import atomic_merge, check_dream_gate, mark_dream_complete, run_sleep_cycle
-from .markdown_store import MarkdownStore, content_fingerprint
+from .markdown_store import MarkdownStore, content_fingerprint, parse_iso, utc_now
 from .paths import (
     SCOPE_GLOBAL,
     derive_project_key,
@@ -19,7 +27,7 @@ from .paths import (
     resolve_search_scopes,
 )
 from .sanitize import scan_risks
-from .threads_archive import archive_transcript_incremental, grep_threads
+from .threads_archive import archive_transcript_incremental, grep_threads, list_recent_threads
 
 
 class MnemosService:
@@ -114,6 +122,8 @@ class MnemosService:
                 embedding_warning = str(exc)
 
         self.index.upsert_memory(record, vector_blob=vec_blob, model_key=model_key)
+        if source == "manual":
+            record_direct_memory_write(self.data_dir, conversation_id=source_conversation)
         result: Dict[str, Any] = {
             "duplicate": False,
             "memory": record.to_public_dict(),
@@ -179,6 +189,7 @@ class MnemosService:
                 embedding_warning = str(exc)
 
         self.index.upsert_memory(record, vector_blob=vec_blob, model_key=model_key)
+        record_direct_memory_write(self.data_dir, conversation_id=record.source_conversation)
         out: Dict[str, Any] = {
             "memory": record.to_public_dict(),
             "index_status": idx_status.to_dict(),
@@ -261,6 +272,7 @@ class MnemosService:
             mem_type=mem_type,
             limit=limit or int(ret_cfg["max_results"]),
             min_score=float(ret_cfg["min_score"]),
+            min_vector_cosine=float(ret_cfg.get("min_vector_cosine", 0.38)),
             fts_weight=float(ret_cfg["fts_weight"]),
             vector_weight=float(ret_cfg["vector_weight"]),
             project_boost=float(ret_cfg["project_boost"]),
@@ -306,6 +318,59 @@ class MnemosService:
             conversation_id=conversation_id,
             transcript_path=transcript_path,
             project_key=pkey,
+        )
+
+    def recent_threads(
+        self,
+        *,
+        workspace_path: Optional[str] = None,
+        project_only: bool = False,
+        after_last_dream: bool = False,
+        since_hours: Optional[float] = None,
+        max_threads: int = 8,
+        max_chars_per_thread: int = 4000,
+    ) -> Dict[str, Any]:
+        pkey = derive_project_key(workspace_path) if (project_only and workspace_path) else None
+        since_ts: Optional[float] = None
+        if after_last_dream:
+            lock_path = self.data_dir / ".dream-lock"
+            if lock_path.is_file():
+                try:
+                    import json
+
+                    lock_data = json.loads(lock_path.read_text(encoding="utf-8"))
+                    dt = parse_iso(lock_data.get("last_completed_at"))
+                    if dt is not None:
+                        since_ts = dt.timestamp()
+                except Exception:
+                    pass
+        elif since_hours is not None and since_hours > 0:
+            since_ts = (utc_now() - timedelta(hours=float(since_hours))).timestamp()
+
+        return list_recent_threads(
+            self.data_dir,
+            since_ts=since_ts,
+            project_key=pkey,
+            max_threads=max(1, min(20, int(max_threads))),
+            max_chars_per_thread=max(500, min(16000, int(max_chars_per_thread))),
+        )
+
+    def distill(
+        self,
+        *,
+        conversation_id: Optional[str] = None,
+        dry_run: bool = True,
+        force: bool = False,
+        show_log: bool = False,
+        log_limit: int = 20,
+    ) -> Dict[str, Any]:
+        if show_log:
+            return {"log": read_distill_log(self.data_dir, limit=log_limit)}
+        return run_distill(
+            self,
+            conversation_id=conversation_id,
+            dry_run=dry_run,
+            force=force,
         )
 
     def sleep_run(
@@ -395,6 +460,9 @@ class MnemosService:
             indexes = {sc: self.store.get_index_status(sc).to_dict() for sc in scopes}
             threads_dir = self.data_dir / "threads"
             thread_count = len(list(threads_dir.glob("*.md"))) if threads_dir.is_dir() else 0
+            dist_cfg = self.cfg["distill"]
+            dist_client = DistillLLMClient(dist_cfg)
+            ready_batches, _ = find_distill_candidates(self.data_dir, dist_cfg, force=False)
             return {
                 "data_dir": str(self.data_dir),
                 "memory_root": str(self.memory_root),
@@ -403,7 +471,15 @@ class MnemosService:
                 "indexes": indexes,
                 "archive_count": len(self.store.list_archive(limit=500)),
                 "archived_threads_count": thread_count,
+                "retrieval": self.cfg["retrieval"],
                 "vector_status": self.index.vector_status(self.embeddings),
+                "distill_status": {
+                    "enabled": bool(dist_cfg.get("enabled", False)),
+                    "configured": dist_client.is_configured(),
+                    "provider": dist_client.provider,
+                    "model": dist_client.model or None,
+                    "eligible_conversations_now": len(ready_batches),
+                },
                 "dream_gate": check_dream_gate(self.data_dir, self.cfg["dream"], ignore_throttle=True),
                 "sync": sync_info,
             }

@@ -29,3 +29,8 @@ Guide the user to configure optional vector semantic search or custom storage pa
    - Run `memory_admin(action="rebuild_embeddings")` to atomically backfill and validate vectors for all active memories.
    - Run a quick `memory_search` sanity check and confirm whether `mode` reports `"hybrid"` (FTS5 + vector) or `"fts_only"` (fallback).
 5. If `memory_dir` was changed (e.g., to an Obsidian Vault folder), run `memory_admin(action="rebuild_index")` so SQLite indexes all Markdown files in the new root.
+6. **Optional: Batch Async Distillation (cheap external LLM)**:
+   - Supports `openai` (including DeepSeek, OpenRouter, SiliconFlow, Volcano, DashScope, or any `/v1/chat/completions` compatible endpoint), `gemini` (`gemini-2.5-flash-lite` / Flash), and `ollama`.
+   - Always configure `distill.api_key_env` as an environment variable NAME (never store raw secrets in `config.json`).
+   - Recommended rollout: set `distill.provider`, `distill.model`, `distill.base_url`, and `distill.api_key_env` with `distill.enabled: false` first, run `memory_distill(dry_run=true, force=true)` to verify selectivity (most ordinary coding chats should yield `[]`), and only flip `distill.enabled: true` once satisfied.
+   - Adjust `retrieval.min_vector_cosine` (default `0.38`) if vector recall feels too noisy or too strict for the chosen embedding model.

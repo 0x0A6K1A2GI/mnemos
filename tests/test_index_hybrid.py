@@ -153,9 +153,15 @@ class TestHybridIndex(unittest.TestCase):
             # Pure semantic match: query has "数据库" which is NOT in text ("PostgreSQL")!
             res = self.svc.search(query="数据库选型")
             self.assertEqual(res["mode"], "hybrid")
-            self.assertGreaterEqual(len(res["results"]), 1)
+            self.assertEqual(len(res["results"]), 1)
             self.assertEqual(res["results"][0]["title"], "存储引擎选型")
             self.assertIsNotNone(res["results"][0]["vector_cosine"])
+
+            # Configurable min_vector_cosine filters weak noise when raised above cosine
+            self.svc.admin(action="configure", config_patch={"retrieval": {"min_vector_cosine": 0.99}})
+            res_strict = self.svc.search(query="数据库选型")
+            self.assertEqual(len(res_strict["results"]), 1)  # cosine=1.0 still passes
+            self.svc.admin(action="configure", config_patch={"retrieval": {"min_vector_cosine": 0.38}})
 
         # Switch to a new model with different dimension (8d): should report stale then rebuild cleanly
         with _MockEmbeddingServer(dim=8) as srv8:
